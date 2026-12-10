@@ -1,0 +1,347 @@
+"""
+CLI entry point for WTP Operator.
+"""
+import asyncio
+import sys
+from pathlib import Path
+
+import click
+from loguru import logger
+from rich.console import Console
+from rich.table import Table
+from rich.panel import Panel
+
+from wtp_operator.core.config import load_config, get_settings
+from wtp_operator.core.operator import WTPOperator, wtp_operator
+from wtp_operator.core.models import ActionKind
+from wtp_operator.doctor import run_doctor
+
+console = Console()
+
+
+def setup_logging(level: str = "INFO") -> None:
+    """Configure logging."""
+    logger.remove()
+    logger.add(sys.stderr, level=level, format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>")
+
+
+@click.group()
+@click.option("--config", "-c", type=click.Path(exists=True), help="Path to config YAML")
+@click.option("--demo/--no-demo", default=None, help="Run in demo mode (mock adapters)")
+@click.option("--dry-run/--no-dry-run", default=None, help="Simulate actions without executing")
+@click.option("--log-level", default="INFO", help="Log level")
+@click.pass_context
+def cli(ctx, config, demo, dry_run, log_level):
+    """WTP Operator - Local-first Windows studio automation."""
+    setup_logging(log_level)
+
+    # Load config
+    config_path = Path(config) if config else None
+    settings = load_config(config_path)
+
+    # Override from CLI
+    if demo is not None:
+        settings.app.demo_mode = demo
+    if dry_run is not None:
+        settings.app.dry_run = dry_run
+
+    ctx.ensure_object(dict)
+    ctx.obj["settings"] = settings
+
+
+@cli.command()
+@click.argument("command", required=False)
+@click.option("--interactive", "-i", is_flag=True, help="Interactive mode")
+@click.pass_context
+def run(ctx, command, interactive):
+    """Execute a command or enter interactive mode."""
+    settings = ctx.obj["settings"]
+
+    async def _run():
+        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+            if command:
+                result = await op.execute_command(command)
+                _print_result(result)
+            elif interactive:
+                await _interactive_loop(op)
+            else:
+                console.print(Panel.fit("No command provided. Use --interactive or provide a command.", title="WTP Operator"))
+
+    asyncio.run(_run())
+
+
+async def _interactive_loop(op: WTPOperator):
+    """Interactive command loop."""
+    console.print(Panel.fit("WTP Operator Interactive Mode\nType 'help' for commands, 'quit' to exit", title="Interactive"))
+
+    while True:
+        try:
+            user_input = console.input("[bold cyan]wtp>[/bold cyan] ").strip()
+
+            if not user_input:
+                continue
+
+            if user_input.lower() in ("quit", "exit", "q"):
+                break
+
+            if user_input.lower() in ("help", "h", "?"):
+                _print_help()
+                continue
+
+            if user_input.lower() == "history":
+                _print_history(op)
+                continue
+
+            if user_input.lower() == "undo":
+                result = await op.undo_last()
+                if result:
+                    console.print(f"[green]Undo result:[/green] {result.observed_state}")
+                else:
+                    console.print("[yellow]Nothing to undo[/yellow]")
+                continue
+
+            # Execute command
+            result = await op.execute_command(user_input)
+            _print_result(result)
+
+        except KeyboardInterrupt:
+            console.print("\n[yellow]Cancelled[/yellow]")
+            break
+        except EOFError:
+            break
+
+
+@cli.command()
+@click.pass_context
+def status(ctx):
+    """Show current OBS status."""
+    settings = ctx.obj["settings"]
+
+    async def _status():
+        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+            result = await op.what_on_program()
+            _print_status(result)
+
+    asyncio.run(_status())
+
+
+@cli.command()
+@click.pass_context
+def preview_hank(ctx):
+    """Preview Hank's solo shot."""
+    settings = ctx.obj["settings"]
+
+    async def _preview():
+        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+            result = await op.preview_hank_solo()
+            _print_action_result("Preview Hank Solo", result)
+
+    asyncio.run(_preview())
+
+
+@cli.command()
+@click.pass_context
+def preview_marcus(ctx):
+    """Preview Marcus Live Desk."""
+    settings = ctx.obj["settings"]
+
+    async def _preview():
+        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+            result = await op.preview_marcus()
+            _print_action_result("Preview Marcus", result)
+
+    asyncio.run(_preview())
+
+
+@cli.command()
+@click.pass_context
+def restore(ctx):
+    """Restore previous preview."""
+    settings = ctx.obj["settings"]
+
+    async def _restore():
+        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+            result = await op.restore_preview()
+            _print_action_result("Restore Preview", result)
+
+    asyncio.run(_restore())
+
+
+@cli.command()
+@click.pass_context
+def config_show(ctx):
+    """Show current configuration (secrets redacted)."""
+    from wtp_operator.core.config import get_config_dict
+    import json
+
+    config = get_config_dict()
+    console.print(Panel.fit(json.dumps(config, indent=2), title="Configuration"))
+
+
+@cli.command()
+@click.pass_context
+def discover_scenes(ctx):
+    """Discover available OBS scenes."""
+    settings = ctx.obj["settings"]
+
+    async def _discover():
+        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+            if op.obs and op.obs.connected:
+                scenes = await op.obs.get_scene_list()
+                table = Table(title="Available OBS Scenes")
+                table.add_column("Scene Name", style="cyan")
+                for scene in scenes:
+                    table.add_row(scene)
+                console.print(table)
+            else:
+                console.print("[red]OBS not connected[/red]")
+
+    asyncio.run(_discover())
+
+
+@cli.command()
+@click.option("--verbose", "-v", is_flag=True, help="Verbose output")
+@click.option("--json", "json_output", is_flag=True, help="Output as JSON")
+@click.pass_context
+def doctor(ctx, verbose, json_output):
+    """Run diagnostics and health checks."""
+    settings = ctx.obj["settings"]
+
+    async def _doctor():
+        exit_code = await run_doctor(verbose=verbose, json_output=json_output)
+        sys.exit(exit_code)
+
+    asyncio.run(_doctor())
+
+
+def _print_result(result: RunContext) -> None:
+    """Print command execution result."""
+    if result.metadata.get("error"):
+        console.print(Panel.fit(f"[red]Error:[/red] {result.metadata['error']}", title="Error"))
+        return
+
+    console.print(f"\n[bold]Run ID:[/bold] {result.run_id}")
+    console.print(f"[bold]Command:[/bold] {result.user_command}")
+
+    if result.actions:
+        table = Table(title="Actions Executed")
+        table.add_column("#", style="dim")
+        table.add_column("Action", style="cyan")
+        table.add_column("Target", style="white")
+        table.add_column("Status", style="bold")
+        table.add_column("Matches Expected", style="green")
+
+        for i, action in enumerate(result.actions):
+            status_color = {
+                "success": "green",
+                "failed": "red",
+                "blocked": "yellow",
+                "pending": "dim",
+            }.get(action.status.value, "white")
+
+            table.add_row(
+                str(i + 1),
+                action.kind.value,
+                action.observed_target_id,
+                f"[{status_color}]{action.status.value}[/{status_color}]",
+                "✓" if action.status == ActionStatus.SUCCESS else "✗",
+            )
+        console.print(table)
+    else:
+        console.print("[yellow]No actions executed[/yellow]")
+
+
+def _print_status(result: dict[str, Any]) -> None:
+    """Print OBS status."""
+    if "error" in result:
+        console.print(Panel.fit(f"[red]Error:[/red] {result['error']}", title="Status"))
+        return
+
+    table = Table(title="OBS Status")
+    table.add_column("Property", style="cyan")
+    table.add_column("Value", style="white")
+
+    for key, value in result.items():
+        table.add_row(key.replace("_", " ").title(), str(value))
+
+    console.print(table)
+
+
+def _print_action_result(title: str, result: dict[str, Any]) -> None:
+    """Print action result."""
+    if "error" in result:
+        console.print(Panel.fit(f"[red]Error:[/red] {result['error']}", title=title))
+        return
+
+    table = Table(title=title)
+    table.add_column("Property", style="cyan")
+    table.add_column("Value", style="white")
+
+    for key, value in result.items():
+        table.add_row(key.replace("_", " ").title(), str(value))
+
+    console.print(table)
+
+
+def _print_help() -> None:
+    """Print help text."""
+    help_text = """
+[bold]Fixed Commands (bypass planner):[/bold]
+  what on program        - Show current Program/Preview/Studio Mode
+  preview hank solo      - Set Preview to Hank Solo Shot
+  preview marcus         - Set Preview to Marcus Live Desk
+  restore preview        - Restore previous Preview
+
+[bold]Special Commands:[/bold]
+  help                   - Show this help
+  history                - Show action history
+  undo                   - Undo last preview change
+  quit / exit            - Exit interactive mode
+
+[bold]Planner Commands (novel requests):[/bold]
+  Any natural language request will be sent to the planner.
+  Examples: "Navigate to wtpnews.com", "Click the submit button", etc.
+"""
+    console.print(Panel.fit(help_text, title="WTP Operator Help"))
+
+
+def _print_history(op: WTPOperator) -> None:
+    """Print action history."""
+    history = op.get_history()
+    if not history:
+        console.print("[dim]No history[/dim]")
+        return
+
+    table = Table(title="Action History")
+    table.add_column("#", style="dim")
+    table.add_column("Action", style="cyan")
+    table.add_column("Target", style="white")
+    table.add_column("Status", style="bold")
+    table.add_column("Duration (ms)", style="green")
+
+    for i, entry in enumerate(history):
+        action = entry["action"]
+        result = entry["result"]
+        status_color = {
+            "success": "green",
+            "failed": "red",
+            "blocked": "yellow",
+        }.get(result["status"], "white")
+
+        table.add_row(
+            str(i + 1),
+            action["kind"],
+            action["observed_target_id"],
+            f"[{status_color}]{result['status']}[/{status_color}]",
+            str(result["duration_ms"]),
+        )
+    console.print(table)
+
+
+def main():
+    """Main entry point."""
+    cli(obj={})
+
+
+if __name__ == "__main__":
+    main()

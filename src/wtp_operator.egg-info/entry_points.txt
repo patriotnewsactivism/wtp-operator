@@ -1,0 +1,4 @@
+[console_scripts]
+wtp-benchmark = wtp_operator.benchmarks.runner:main
+wtp-demo = wtp_operator.demo:run_demo
+wtp-operator = wtp_operator.cli:main

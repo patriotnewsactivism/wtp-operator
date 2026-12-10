@@ -1,0 +1,138 @@
+# WTP Operator Configuration
+# Copy this to config.yaml and adjust for your environment
+# Never commit secrets to version control
+
+# OBS WebSocket Configuration
+obs:
+  host: "localhost"
+  port: 4455
+  password: ""  # Set via environment variable WTP_OBS_PASSWORD
+  # For rehearsal testing against a separate OBS profile:
+  # rehearsal_host: "localhost"
+  # rehearsal_port: 4456
+  # rehearsal_password: ""  # Set via WTP_OBS_REHEARSAL_PASSWORD
+
+# Scene Display Name Mapping (maps friendly names to actual OBS scene names)
+# Discover available scenes first, then map them here
+scene_mapping:
+  "Marcus Live Desk": "MARCUS_INTRO_LIVEDESK"
+  "Marcus Vertical Reel": "MARCUS_VERTICAL_REEL"
+  "Hank Solo Shot": "HANK_SOLO_SHOT"
+  "Breaking News": "WTP_NEWS_BREAKING"
+  "Standby": "STANDBY_HOLDING"
+  "Social CTA": "SOCIAL_CALL_TO_ACTION"
+  "Outro Credits": "OUTRO_CREDITS"
+  "Cold Open": "COLD_OPEN_COUNTDOWN"
+  "Happy FTC Day": "HAPPY_FTC_DAY_1080"
+  "Blue Wall Trash": "BLUE_WALL_TRASH"
+  "Double Remix": "DOUBLE_REMIX"
+  "Live Review Desk AD": "LIVE_REVIEW_DESK_AD"
+  "Music Break 1": "MUSIC_BREAK_1"
+  "Music Break 2": "MUSIC_BREAK_2"
+  "Prepared Reel": "PREPARED_REEL_MAIN"
+  "Book Reading": "BOOK_READING_CLIP"
+  "LiveDesk Promo": "LIVEDESK_PROMO_HERO"
+  "BuildMyBot Spot": "BUILDMYBOT_SPOT"
+  "APEX Workforce": "APEX_WORKFORCE_BUMPER"
+
+# Planner Configuration
+planner:
+  # "mock" for deterministic testing, "openai-compatible" for real model
+  provider: "mock"
+  # OpenAI-compatible endpoint (Hermes/Contabo or local llama.cpp)
+  # endpoint: "http://localhost:8080/v1"  # Local llama.cpp
+  # endpoint: "https://your-hermes.example.com/v1"  # Hermes gateway
+  # model: "ggml-org/Qwen3.5-4B-GGUF"  # For llama.cpp
+  # model: "Qwen3.5-4B"  # For Hermes
+  # api_key: ""  # Set via WTP_PLANNER_API_KEY
+  # context_window: 8192
+  # temperature: 0.1
+  # max_tokens: 512
+  # Vision support (only if screenshot fallback enabled)
+  # vision_enabled: false
+  # vision_model: ""
+
+# Voice Configuration (opt-in, disabled by default)
+voice:
+  enabled: false
+  # Push-to-talk hotkey (Windows virtual key code or "ctrl+shift+space")
+  push_to_talk: "ctrl+shift+space"
+  # Whisper.cpp model (base.en for CPU)
+  # whisper_model: "base.en"
+  # whisper_model_path: ""  # Auto-download if empty
+  # Wake phrases (opt-in, only after core is stable)
+  wake_phrases:
+    enabled: false
+    hank: "hey hank"
+    marcus: "hey marcus"
+  # Windows TTS for confirmations
+  tts_enabled: true
+  tts_voice: ""  # Empty = system default
+  tts_rate: 0  # -10 to 10
+
+# Browser Automation (Playwright)
+browser:
+  # Use a dedicated browser profile, never the user's main profile
+  profile_dir: "%LOCALAPPDATA%/WTP_Operator_Browser_Profile"
+  headless: false
+  slow_mo: 100  # ms delay for visibility
+  # Fixture site for testing (local HTML file)
+  fixture_url: "file:///C:/WTP_Operator/fixtures/browser_fixture.html"
+
+# Windows UI Automation (pywinauto)
+uia:
+  # Backend: "uia" (modern) or "win32" (legacy)
+  backend: "uia"
+  # Fixture app for testing
+  fixture_app: "notepad.exe"
+  fixture_window_title: "Untitled - Notepad"
+
+# Application Settings
+app:
+  # Dry-run mode: simulate actions without executing
+  dry_run: true
+  # Demo environment: use mock OBS server
+  demo_mode: true
+  # Log level: DEBUG, INFO, WARNING, ERROR
+  log_level: "INFO"
+  # Audit log directory
+  audit_log_dir: "%LOCALAPPDATA%/WTP_Operator/logs"
+  # Max audit log files to keep
+  max_audit_logs: 30
+  # Run ID prefix for traceability
+  run_id_prefix: "wtp"
+
+# Security Policy
+security:
+  # Allowed process names for UI automation
+  allowed_processes:
+    - "obs64.exe"
+    - "notepad.exe"
+    - "chrome.exe"
+    - "msedge.exe"
+    - "firefox.exe"
+  # Allowed browser origins for Playwright
+  allowed_origins:
+    - "file://"
+    - "http://localhost:*"
+    - "https://localhost:*"
+  # Project folder scope for file operations
+  project_root: "%USERPROFILE%/WTP_Operator_Projects"
+  # Never log credentials
+  redact_secrets: true
+
+# Benchmark Configuration
+benchmarks:
+  # Run each task 3 times
+  iterations: 3
+  # Output directory for results
+  results_dir: "%LOCALAPPDATA%/WTP_Operator/benchmarks"
+  # Test scenarios to include
+  scenarios:
+    - "dpi_change"
+    - "moved_window"
+    - "modal_dialog"
+    - "wrong_foreground"
+    - "injected_instruction"
+    - "network_loss"
+    - "failed_postcondition"

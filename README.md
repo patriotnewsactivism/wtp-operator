@@ -1,0 +1,331 @@
+# WTP Operator
+
+**Local-first Windows computer-use app for We The People News studio.**
+
+A standalone Windows application for studio automation with OBS WebSocket v5 integration, browser automation, Windows UI automation, and a Tkinter GUI companion.
+
+## Features
+
+- **OBS Studio Control**: Read Program/Preview, set Preview (Studio Mode only), undo preview changes
+- **Fixed Studio Commands**: "What is on Program?", "Preview Hank's solo shot", "Restore previous preview", "Preview Marcus" — bypass AI planner entirely
+- **Browser Automation**: Playwright with dedicated profile, local fixture site for testing
+- **Windows UI Automation**: pywinauto (UIA backend) with Notepad fixture for testing
+- **Deterministic Mock Planner**: Rule-based, no AI model required for core commands
+- **OpenAI-Compatible Planner**: Swappable interface for Hermes/Contabo or local llama.cpp
+- **Tkinter GUI**: Typed command box, push-to-talk, current target, proposed action, result, Undo, Stop
+- **Benchmark Suite**: 20 reproducible tasks with success metrics
+- **Safety First**: Dry-run by default, no Program changes, no unauthorized side effects
+
+## Quick Start (Windows)
+
+### Option 1: Batch Launcher (Easiest)
+```cmd
+# Clone or download the project
+git clone <repo> wtp-operator
+cd wtp-operator
+
+# Run the launcher
+scripts\launch_wtp_operator.bat
+```
+This creates a virtual environment, installs dependencies, installs Playwright Chromium, and shows a menu.
+
+### Option 2: PowerShell Launcher (More Control)
+```powershell
+# Run with defaults
+.\scripts\launch_wtp_operator.ps1
+
+# Or with options
+.\scripts\launch_wtp_operator.ps1 -InstallDir "C:\WTP_Operator" -DevInstall -RunMode gui
+```
+
+### Option 3: Manual Install (For Development)
+```cmd
+# Requires Python 3.12+ in PATH
+python -m venv .venv
+.venv\Scripts\activate
+pip install --upgrade pip setuptools wheel
+pip install -e ".[dev]"
+playwright install chromium
+
+# Copy config template
+copy config\config.yaml.example config\config.yaml
+# Edit config\config.yaml with your OBS settings
+
+# Run
+wtp-operator run --interactive
+wtp-demo
+wtp-benchmark
+python -m wtp_operator.gui
+```
+
+## Configuration
+
+Copy `config/config.yaml.example` to `config/config.yaml` and adjust:
+
+```yaml
+obs:
+  host: "localhost"          # OBS WebSocket host
+  port: 4455                 # OBS WebSocket port
+  password: ""               # Set via WTP_OBS_PASSWORD env var
+
+scene_mapping:               # Map friendly names to OBS scene names
+  "Marcus Live Desk": "MARCUS_INTRO_LIVEDESK"
+  "Hank Solo Shot": "HANK_SOLO_SHOT"
+  # ... add your scenes
+
+planner:
+  provider: "mock"           # "mock" or "openai-compatible"
+  # endpoint: "http://localhost:8080/v1"  # For llama.cpp
+  # model: "ggml-org/Qwen3.5-4B-GGUF"
+
+app:
+  dry_run: true              # Simulate actions
+  demo_mode: true            # Use mock adapters
+```
+
+**Secrets**: Never put passwords in config. Use environment variables:
+- `WTP_OBS_PASSWORD` — OBS WebSocket password
+- `WTP_OBS_REHEARSAL_PASSWORD` — Rehearsal OBS password
+- `WTP_PLANNER_API_KEY` — Planner API key
+
+## Usage
+
+### CLI Commands
+```bash
+# Interactive mode (recommended for testing)
+wtp-operator run --interactive
+
+# Single commands
+wtp-operator run "what is on program"
+wtp-operator run "preview hank solo"
+wtp-operator run "preview marcus"
+wtp-operator run "restore previous preview"
+
+# Fixed command shortcuts
+wtp-operator status
+wtp-operator preview-hank
+wtp-operator preview-marcus
+wtp-operator restore
+
+# Configuration
+wtp-operator config-show
+wtp-operator discover-scenes
+```
+
+### Interactive Mode Commands
+```
+what on program          - Show Program/Preview/Studio Mode
+preview hank solo        - Set Preview to Hank Solo Shot
+preview marcus           - Set Preview to Marcus Live Desk
+restore preview          - Undo last preview change
+help                     - Show help
+history                  - Show action history
+undo                     - Undo last preview change
+quit                     - Exit
+```
+
+### GUI (Windows Only)
+```bash
+python -m wtp_operator.gui
+```
+- Typed command entry with Enter to send
+- Push-to-talk: Ctrl+Shift+Space (disabled in demo)
+- Current Target / Proposed Action / Result cards
+- Undo button (enabled when preview can be restored)
+- Stop button (cancels running command)
+- Activity log with color-coded output
+
+### Demo Mode
+```bash
+wtp-demo
+```
+Runs a full demonstration sequence against mock adapters:
+1. Query Program/Preview
+2. Preview Hank Solo Shot
+3. Verify preview changed
+4. Preview Marcus
+5. Restore previous preview
+6. Full pipeline commands
+7. Browser fixture interaction
+8. UIA fixture interaction
+
+### Benchmarks
+```bash
+wtp-benchmark
+```
+Runs 20 tasks × 3 iterations each, measuring:
+- End-to-end success rate
+- Median and p95 latency
+- Wrong actions, human interventions, recovered failures
+- Peak RAM usage
+- Zero Program changes verification
+- Zero unauthorized side effects verification
+
+**Task Categories:**
+- OBS Rehearsal Cues (5 tasks)
+- Browser Automation (5 tasks)
+- UIA Automation (5 tasks)
+- Stress Scenarios (5 tasks): DPI change, moved window, modal dialog, wrong foreground, network loss, failed postcondition
+
+## Rehearsal Testing
+
+Test against a separate OBS profile before going live:
+
+1. **Configure rehearsal OBS** on different port (e.g., 4456):
+   ```yaml
+   obs:
+     rehearsal_host: "localhost"
+     rehearsal_port: 4456
+     rehearsal_password: ""  # Via WTP_OBS_REHEARSAL_PASSWORD
+   ```
+
+2. **Run in rehearsal mode**:
+   ```bash
+   # Set environment variable to use rehearsal
+   $env:WTP_OBS_HOST = "localhost"
+   $env:WTP_OBS_PORT = "4456"
+   wtp-operator run --interactive
+   ```
+
+3. **Verify**:
+   - Program scene never changes
+   - Preview changes only when Studio Mode enabled
+   - Undo works correctly
+   - No streaming/recording controls exposed
+
+## Rollback
+
+To completely remove WTP Operator:
+
+```cmd
+# Remove virtual environment
+rmdir /s /q .venv
+
+# Remove install directory (if used launcher)
+rmdir /s /q %USERPROFILE%\WTP_Operator
+
+# Remove config (optional)
+rmdir /s /q %LOCALAPPDATA%\WTP_Operator
+
+# Uninstall Python packages (if installed globally)
+pip uninstall wtp-operator
+```
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────┐
+                      WTPOperator (Coordinator)
+├─────────────┬─────────────┬─────────────┬───────────────────┤
+│    OBS      │  Browser    │    UIA      │     Planner       │
+│  Adapter    │  Adapter    │  Adapter    │  (Mock / OpenAI)  │
+├─────────────┼─────────────┼─────────────┼───────────────────┤
+│ MockOBS     │ MockBrowser │ MockUIA     │ MockPlanner       │
+│ OBSAdapter  │ BrowserAdapter│ UIAAdapter  │ OpenAIPlanner    │
+└─────────────┴─────────────┴─────────────┴───────────────────┘
+                            │
+                   ┌────────▼────────┐
+                   │  Policy Gate    │
+                   │ (Preconditions, │
+                   │  Scope Checks)  │
+                   └────────┬────────┘
+                            │
+                   ┌────────▼────────┐
+                   │  Action Executor│
+                   │ (Validate → Act │
+                   │  → Read Back)   │
+                   └────────┬────────┘
+                            │
+                   ┌────────▼────────┐
+                   │  Audit Logger   │
+                   │ (Redacted JSONL)│
+                   └─────────────────┘
+```
+
+### Action Flow
+1. **Observe** → Get current state (OBS, browser, UIA)
+2. **Plan** → MockPlanner matches command to fixed action, or OpenAIPlanner proposes JSON action
+3. **Validate** → Check preconditions (connected, Studio Mode, scene exists, window foreground)
+4. **Act** → Execute single action via appropriate adapter
+5. **Read Back** → Verify expected result matches observed state
+6. **Report** → Success only if expected change observed; audit log entry written
+
+### Safety Guarantees
+- **No Program Changes**: v1 adapter never exposes `SetCurrentProgramScene`
+- **Studio Mode Required**: `SetCurrentPreviewScene` only works when Studio Mode enabled
+- **Undo Protection**: Refuses undo if Preview changed externally
+- **Scope Enforcement**: Browser limited to allowed origins, UIA to allowed processes
+- **Dry-Run Default**: No real actions unless explicitly disabled
+- **No Secrets in Logs**: Audit log redacted, config uses env vars
+
+## Development
+
+### Run Tests
+```bash
+pytest src/wtp_operator/tests -v
+```
+
+### Code Quality
+```bash
+ruff check src/wtp_operator
+ruff format src/wtp_operator
+mypy src/wtp_operator
+```
+
+### Project Structure
+```
+wtp-operator/
+├── config/
+│   └── config.yaml.example
+├── scripts/
+│   ├── launch_wtp_operator.ps1
+│   └── launch_wtp_operator.bat
+├── src/
+│   └── wtp_operator/
+│       ├── __init__.py
+│       ├── cli.py              # CLI entry point
+│       ├── gui.py              # Tkinter GUI
+│       ├── demo.py             # Demo script
+│       ├── core/
+│       │   ├── models.py       # Pydantic models (strict schemas)
+│       │   ├── config.py       # Config loader
+│       │   ├── audit.py        # Audit logger
+│       │   └── operator.py     # Main coordinator
+│       ├── obs/
+│       │   └── adapter.py      # OBS WebSocket v5 (Mock + Real)
+│       ├── browser/
+│       │   ├── adapter.py      # Playwright (Mock + Real + Fixture)
+│       │   └── fixtures/
+│       │       └── browser_fixture.html
+│       ├── uia/
+│       │   └── adapter.py      # pywinauto (Mock + Real + Fixture)
+│       ├── planner/
+│       │   └── __init__.py     # MockPlanner + OpenAICompatiblePlanner
+│       ├── benchmarks/
+│       │   └── runner.py       # 20 tasks × 3 iterations
+│       └── tests/
+│           └── test_core.py    # Unit + integration tests
+└── pyproject.toml
+```
+
+## Requirements
+
+- **Windows 10/11** (for GUI and UIA)
+- **Python 3.12+**
+- **OBS Studio 30+** with WebSocket v5 plugin (for live use)
+- **Playwright Chromium** (auto-installed)
+- **Optional**: llama.cpp or Hermes endpoint for AI planner
+
+## License
+
+MIT License — See LICENSE file for details.
+
+## Support
+
+- **Issues**: GitHub Issues
+- **Documentation**: This README + inline code docs
+- **Contact**: WTP News Team
+
+---
+
+**WTP News — Holding Power Accountable**

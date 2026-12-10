@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WTP Operator Browser Fixture</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #12151F;
+            color: #E8E8E8;
+            padding: 40px;
+            line-height: 1.6;
+        }
+        .container { max-width: 800px; margin: 0 auto; }
+        h1 { color: #C9A227; margin-bottom: 24px; font-size: 2.5rem; }
+        .card {
+            background: #1A1E2A;
+            border: 1px solid #2A2F3E;
+            border-radius: 8px;
+            padding: 24px;
+            margin-bottom: 24px;
+        }
+        .card h2 { color: #C9A227; margin-bottom: 16px; font-size: 1.3rem; }
+        .btn {
+            display: inline-block;
+            padding: 12px 24px;
+            background: #C9A227;
+            color: #12151F;
+            border: none;
+            border-radius: 4px;
+            font-weight: 600;
+            cursor: pointer;
+            margin-right: 12px;
+            margin-bottom: 12px;
+            transition: background 0.2s;
+        }
+        .btn:hover { background: #B8921A; }
+        .btn.secondary { background: #2A2F3E; color: #E8E8E8; }
+        .btn.secondary:hover { background: #3A3F4E; }
+        .input-group { margin-bottom: 16px; }
+        label { display: block; margin-bottom: 8px; font-weight: 500; }
+        input, textarea {
+            width: 100%;
+            padding: 12px;
+            background: #0D1017;
+            border: 1px solid #2A2F3E;
+            border-radius: 4px;
+            color: #E8E8E8;
+            font-family: inherit;
+            font-size: 1rem;
+        }
+        input:focus, textarea:focus { outline: none; border-color: #C9A227; }
+        #status { padding: 16px; background: #0D1017; border-radius: 4px; font-family: monospace; }
+        .status-ok { color: #4ADE80; }
+        .status-warn { color: #FBBF24; }
+        .status-error { color: #F87171; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+        .badge {
+            display: inline-block;
+            padding: 4px 12px;
+            background: #2A2F3E;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            margin-right: 8px;
+            margin-bottom: 8px;
+        }
+        .badge.gold { background: #C9A227; color: #12151F; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>WTP News Studio Fixture</h1>
+        <p style="color: #888; margin-bottom: 32px;">Holding Power Accountable — Browser Automation Test Fixture</p>
+
+        <div class="card">
+            <h2>Page Status</h2>
+            <div id="status" class="status-ok">Fixture loaded successfully. Ready for automation.</div>
+            <div style="margin-top: 16px;">
+                <span class="badge gold" id="badge-url">URL: <span id="current-url">-</span></span>
+                <span class="badge" id="badge-title">Title: <span id="current-title">-</span></span>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Navigation Test</h2>
+            <p>Test navigation and URL tracking:</p>
+            <div class="input-group">
+                <label for="nav-url">Target URL:</label>
+                <input type="text" id="nav-url" value="https://wtpnews.example.com/studio" placeholder="Enter URL to navigate">
+            </div>
+            <button class="btn" id="btn-navigate">Navigate</button>
+            <button class="btn secondary" id="btn-reload">Reload</button>
+        </div>
+
+        <div class="card">
+            <h2>Click Interaction Test</h2>
+            <p>Test button clicks and element interaction:</p>
+            <button class="btn" id="btn-primary-action">Primary Action</button>
+            <button class="btn secondary" id="btn-secondary-action">Secondary Action</button>
+            <button class="btn" id="btn-danger-action" style="background: #DC2626;">Danger Action</button>
+            <div id="click-status" style="margin-top: 16px; padding: 12px; background: #0D1017; border-radius: 4px; font-family: monospace;">No clicks yet</div>
+        </div>
+
+        <div class="card">
+            <h2>Text Input Test</h2>
+            <p>Test typing and form interaction:</p>
+            <div class="input-group">
+                <label for="input-headline">Headline:</label>
+                <input type="text" id="input-headline" placeholder="Enter headline...">
+            </div>
+            <div class="input-group">
+                <label for="input-body">Body Text:</label>
+                <textarea id="input-body" rows="4" placeholder="Enter body text..."></textarea>
+            </div>
+            <button class="btn" id="btn-submit-form">Submit Form</button>
+            <div id="form-output" style="margin-top: 16px; padding: 12px; background: #0D1017; border-radius: 4px; white-space: pre-wrap;"></div>
+        </div>
+
+        <div class="card">
+            <h2>Content Extraction Test</h2>
+            <p>Test reading text from elements:</p>
+            <div class="grid">
+                <div>
+                    <strong>Headline:</strong>
+                    <div id="headline" class="badge gold">WTP News - Holding Power Accountable</div>
+                </div>
+                <div>
+                    <strong>Status:</strong>
+                    <div id="status-badge" class="badge">Ready</div>
+                </div>
+                <div>
+                    <strong>Article:</strong>
+                    <div id="article-title" class="badge">Test Article</div>
+                </div>
+            </div>
+            <button class="btn" id="btn-extract">Extract All Text</button>
+            <div id="extracted-text" style="margin-top: 16px; padding: 12px; background: #0D1017; border-radius: 4px; white-space: pre-wrap; font-family: monospace;"></div>
+        </div>
+
+        <div class="card">
+            <h2>Modal Dialog Test</h2>
+            <p>Test handling of modal dialogs:</p>
+            <button class="btn" id="btn-open-modal">Open Modal</button>
+            <div id="modal-overlay" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 1000; align-items: center; justify-content: center;">
+                <div style="background: #1A1E2A; border: 1px solid #C9A227; border-radius: 8px; padding: 32px; max-width: 400px; width: 90%;">
+                    <h3 style="color: #C9A227; margin-bottom: 16px;">Confirm Action</h3>
+                    <p style="margin-bottom: 24px;">This is a test modal dialog. Automation should handle this correctly.</p>
+                    <div style="display: flex; gap: 12px; justify-content: flex-end;">
+                        <button class="btn secondary" id="btn-modal-cancel">Cancel</button>
+                        <button class="btn" id="btn-modal-confirm">Confirm</button>
+                    </div>
+                </div>
+            </div>
+            <div id="modal-result" style="margin-top: 16px; padding: 12px; background: #0D1017; border-radius: 4px;">No modal interaction yet</div>
+        </div>
+    </div>
+
+    <script>
+        // Update URL/title display
+        function updateDisplay() {
+            document.getElementById('current-url').textContent = window.location.href;
+            document.getElementById('current-title').textContent = document.title;
+        }
+        updateDisplay();
+
+        // Navigation
+        document.getElementById('btn-navigate').addEventListener('click', () => {
+            const url = document.getElementById('nav-url').value;
+            if (url) {
+                window.location.href = url;
+            }
+        });
+        document.getElementById('btn-reload').addEventListener('click', () => {
+            window.location.reload();
+        });
+
+        // Click tracking
+        let clickCount = 0;
+        function handleClick(btnName) {
+            clickCount++;
+            document.getElementById('click-status').textContent = `Click #${clickCount}: ${btnName} at ${new Date().toLocaleTimeString()}`;
+        }
+        document.getElementById('btn-primary-action').addEventListener('click', () => handleClick('Primary'));
+        document.getElementById('btn-secondary-action').addEventListener('click', () => handleClick('Secondary'));
+        document.getElementById('btn-danger-action').addEventListener('click', () => handleClick('Danger'));
+
+        // Form submission
+        document.getElementById('btn-submit-form').addEventListener('click', () => {
+            const headline = document.getElementById('input-headline').value;
+            const body = document.getElementById('input-body').value;
+            document.getElementById('form-output').textContent = `Submitted:\nHeadline: ${headline}\nBody: ${body}`;
+        });
+
+        // Text extraction
+        document.getElementById('btn-extract').addEventListener('click', () => {
+            const texts = {
+                headline: document.getElementById('headline').textContent,
+                status: document.getElementById('status-badge').textContent,
+                article: document.getElementById('article-title').textContent,
+            };
+            document.getElementById('extracted-text').textContent = JSON.stringify(texts, null, 2);
+        });
+
+        // Modal handling
+        const modal = document.getElementById('modal-overlay');
+        document.getElementById('btn-open-modal').addEventListener('click', () => {
+            modal.style.display = 'flex';
+        });
+        document.getElementById('btn-modal-cancel').addEventListener('click', () => {
+            modal.style.display = 'none';
+            document.getElementById('modal-result').textContent = 'Modal cancelled at ' + new Date().toLocaleTimeString();
+        });
+        document.getElementById('btn-modal-confirm').addEventListener('click', () => {
+            modal.style.display = 'none';
+            document.getElementById('modal-result').textContent = 'Modal confirmed at ' + new Date().toLocaleTimeString();
+        });
+
+        // Close modal on overlay click
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) {
+                modal.style.display = 'none';
+                document.getElementById('modal-result').textContent = 'Modal dismissed (overlay click) at ' + new Date().toLocaleTimeString();
+            }
+        });
+    </script>
+</body>
+</html>

@@ -258,6 +258,35 @@ pip uninstall wtp-operator
 - **Dry-Run Default**: No real actions unless explicitly disabled
 - **No Secrets in Logs**: Audit log redacted, config uses env vars
 
+## Remote Desk (control your computers from your phone)
+
+`wtp-remote` is a small web desk you open on your phone. Each computer runs
+`wtp-remote-agent`, which polls the desk and carries out the action you tapped — through the
+same validated runner (`desktop_actions.run_action`) the local CLI already uses.
+
+```bash
+# 1. Run the desk on the machine that stays online (or the studio server)
+wtp-remote                                  # http://<that-machine>:3000
+
+# 2. On your phone: open the address, claim the desk with a PIN you choose,
+#    then tap "Pair a computer" for a one-time code.
+
+# 3. On the computer you want to steer
+wtp-remote-agent --hub https://desk.example.com --code ABCD-2345 --name "Studio PC"
+```
+
+The computer type you pick while pairing decides what it accepts (the same table as the
+Atlas handoff below): servers only report `system.status`; the Windows PC can open the draft
+list, a single draft by post ID, and DaVinci Resolve; the Mac mini can also open Final Cut
+Pro. The agent saves its pairing to `~/.wtp-remote/agent.json`; `--once` runs a single poll.
+
+**Safety:** the desk can only ever request actions from that fixed catalog, every computer
+holds its own revocable token (stored hashed), the phone unlocks with a PIN stored
+PBKDF2-hashed, and each request shows up in the desk's activity log.
+
+**Before you expose it to the internet:** put it behind HTTPS (reverse proxy or Tailscale),
+claim it right after the first start, and use a long PIN.
+
 ## Development
 
 ### Atlas device handoff

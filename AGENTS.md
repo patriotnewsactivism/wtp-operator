@@ -1,0 +1,41 @@
+# Repository notes for agents
+
+## What runs here
+
+`wtp-operator` is a Python 3.12 package (`src/wtp_operator`). The web entry point in this
+sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run from
+`docker-compose.base44.yml` with `uvicorn --reload` over a bind mount of the checkout.
+
+- Image: `Dockerfile.base44` installs the package editable plus `pytest`/`pytest-asyncio`.
+  Rebuild only when `pyproject.toml` changes.
+- Source edits reload automatically; `uvicorn` watches `/app/src`.
+- Hub state (PIN hash, paired computers, command history) lives in the `remote-desk-data`
+  volume at `/data/remote-desk.sqlite3`. Removing that volume resets the desk to first-run.
+- `pywinauto`, `playwright` and the GUI are Windows-only; do not add them to the image.
+
+## Non-obvious behaviour
+
+- The desk has no env-var PIN. The first visit to `/` shows a claim screen and the operator
+  picks the PIN there; it is stored PBKDF2-hashed in the database.
+- A demo computer ("Studio PC (demo)") is seeded when `BASE44_PREVIEW_MODE=1` (sandbox) or
+  `WTP_REMOTE_DEMO=1`. It answers commands in-process through
+  `wtp_operator.remote.actions.simulate_execution`, so the phone UI is usable without a real
+  computer. With both unset, no demo computer exists.
+- Remote requests are validated with the same `DesktopAction` schema the local runner uses,
+  so the hub can never ask for anything `desktop_actions.run_action` would refuse.
+- Agent tokens are per-computer bearer tokens (hashed at rest); the phone uses an
+  HMAC-signed, HttpOnly session cookie.
+
+## Checking the app
+
+```bash
+# serve + health
+curl -fsS http://localhost:3000/ >/dev/null && echo ok
+
+# tests (inside the running container)
+docker compose -f docker-compose.base44.yml exec -T remote-desk \
+  python -m pytest src/wtp_operator/tests -q
+```
+
+`GET /api/session` is the quickest smoke test: `{"configured":false,"authenticated":false,"demo":true}`
+on a fresh desk.

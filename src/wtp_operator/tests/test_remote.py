@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from wtp_operator.remote import actions as catalog
+from wtp_operator.remote.hub import create_app
+from wtp_operator.remote.store import Store
+
+
+def make_client(tmp_path, demo: bool = False) -> TestClient:
+    return TestClient(create_app(data_dir=tmp_path, demo=demo))
+
+
+def claim(client: TestClient, pin: str = "hunter22") -> None:
+    assert client.post("/api/setup", json={"pin": pin}).status_code == 200
+
+
+def pair_device(client: TestClient, name: str = "Studio PC", target: str = "windows") -> dict:
+    pairing = client.post("/api/pairings", json={"name": name, "target": target})
+    assert pairing.status_code == 200
+    code = pairing.json()["code"]
+    registered = client.post(
+        "/api/agent/register",
+        json={"code": code, "name": name, "platform": "windows"},
+    )
+    assert registered.status_code == 200, registered.text
+    return registered.json()
+
+
+def test_setup_login_and_pin_is_stored_hashed(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.get("/api/session").json() == {
+            "configured": False,
+            "authenticated": False,
+            "demo": False,
+        }
+        claim(client)
+        session = client.get("/api/session").json()
+        assert session["configured"] is True and session["authenticated"] is True
+
+        stored = Store(tmp_path / "remote-desk.sqlite3").get_setting("pin_hash")
+        assert stored and "hunter22" not in stored
+
+        client.post("/api/logout")
+        assert client.get("/api/session").json()["authenticated"] is False
+        assert client.post("/api/login", json={"pin": "wrong-one"}).status_code == 401
+        assert client.post("/api/login", json={"pin": "hunter22"}).status_code == 200
+
+
+def test_setup_can_only_be_claimed_once(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        assert client.post("/api/setup", json={"pin": "another-one"}).status_code == 409
+
+
+def test_login_is_rate_limited(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        client.post("/api/logout")
+        codes = [client.post("/api/login", json={"pin": "nope-nope"}).status_code for _ in range(11)]
+        first_lockout = codes.index(429)
+        assert first_lockout >= 5
+        assert all(code == 429 for code in codes[first_lockout:])
+
+
+def test_pairing_registers_a_computer_that_can_take_commands(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        device = pair_device(client)
+        headers = {"Authorization": f"Bearer {device['token']}"}
+
+        # A pairing code works once.
+        again = client.post(
+            "/api/agent/register",
+            json={"code": "ABCD-EFGH", "name": "Impostor", "platform": "windows"},
+        )
+        assert again.status_code == 401
+
+        assert client.post("/api/agent/poll", headers=headers).json()["commands"] == []
+
+        sent = client.post(
+            "/api/commands",
+            json={"device_id": device["device_id"], "action": "news.draft.open", "draft_id": 42},
+        )
+        assert sent.status_code == 200
+
+        polled = client.post("/api/agent/poll", headers=headers).json()["commands"]
+        assert len(polled) == 1
+        assert polled[0]["action"] == "news.draft.open"
+        assert polled[0]["draft_id"] == 42
+
+        # Delivered commands are not handed out twice.
+        assert client.post("/api/agent/poll", headers=headers).json()["commands"] == []
+
+        report = client.post(
+            "/api/agent/report",
+            headers=headers,
+            json={"command_id": polled[0]["id"], "status": "done", "detail": "launch_requested"},
+        )
+        assert report.status_code == 200
+
+        overview = client.get("/api/overview").json()
+        assert [d["name"] for d in overview["devices"]] == ["Studio PC"]
+        assert overview["devices"][0]["online"] is True
+        assert overview["commands"][0]["status"] == "done"
+
+
+def test_agent_api_rejects_missing_or_unknown_tokens(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        pair_device(client)
+        assert client.post("/api/agent/poll").status_code == 401
+        assert (
+            client.post("/api/agent/poll", headers={"Authorization": "Bearer nope"}).status_code
+            == 401
+        )
+
+
+def test_phone_api_requires_a_session(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.get("/api/overview").status_code == 401
+        assert client.post("/api/pairings", json={"name": "x", "target": "windows"}).status_code == 401
+        assert client.post("/api/commands", json={"device_id": "x", "action": "system.status"}).status_code == 401
+
+
+def test_a_computer_only_accepts_the_actions_it_was_paired_for(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        windows = pair_device(client, "Studio PC", "windows")
+        mac = pair_device(client, "Mac mini", "mac-mini")
+        server = pair_device(client, "Hermes", "hermes-contabo")
+
+        def send(device_id, action, draft_id=None):
+            body = {"device_id": device_id, "action": action}
+            if draft_id is not None:
+                body["draft_id"] = draft_id
+            return client.post("/api/commands", json=body)
+
+        # Final Cut is Mac-only.
+        assert send(windows["device_id"], "editor.final_cut.open").status_code == 400
+        assert send(mac["device_id"], "editor.final_cut.open").status_code == 200
+        # Servers only report status.
+        assert send(server["device_id"], "news.drafts.open").status_code == 400
+        assert send(server["device_id"], "system.status").status_code == 200
+        # Opening a specific draft needs a numeric post ID.
+        assert send(windows["device_id"], "news.draft.open").status_code == 400
+        assert send(windows["device_id"], "news.draft.open", 0).status_code == 422
+        # Unknown actions are refused outright.
+        assert send(windows["device_id"], "system.shell").status_code == 400
+        # Unknown computers are refused.
+        assert send("not-a-device", "system.status").status_code == 404
+
+
+def test_removing_a_computer_revokes_its_token(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        device = pair_device(client)
+        headers = {"Authorization": f"Bearer {device['token']}"}
+        assert client.delete(f"/api/devices/{device['device_id']}").status_code == 200
+        assert client.get("/api/overview").json()["devices"] == []
+        assert client.post("/api/agent/poll", headers=headers).status_code == 401
+
+
+def test_unanswered_command_is_reported_as_failed(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        device = pair_device(client)
+        client.post(
+            "/api/commands",
+            json={"device_id": device["device_id"], "action": "system.status"},
+        )
+        Store(tmp_path / "remote-desk.sqlite3").expire_stale(0)
+        command = client.get("/api/overview").json()["commands"][0]
+        assert command["status"] == "failed"
+        assert command["detail"] == "No answer from the computer"
+
+
+def test_demo_mode_seeds_a_computer_to_try_the_desk_with(tmp_path):
+    with make_client(tmp_path, demo=True) as client:
+        claim(client)
+        devices = client.get("/api/overview").json()["devices"]
+        assert [(d["name"], d["demo"], d["online"]) for d in devices] == [
+            ("Studio PC (demo)", True, True)
+        ]
+        assert {a["key"] for a in devices[0]["actions"]} == set(catalog.CAPABILITIES["windows"])
+
+
+def test_simulated_results_cover_every_action():
+    for target, keys in catalog.CAPABILITIES.items():
+        for key in keys:
+            draft = 7 if key == "news.draft.open" else None
+            status, detail = catalog.simulate_execution(target, key, draft)
+            assert status == "done" and detail

@@ -1,0 +1,550 @@
+(() => {
+  "use strict";
+
+  const view = document.getElementById("view");
+  const subtitle = document.getElementById("subtitle");
+  const live = document.getElementById("live");
+  const liveLabel = document.getElementById("live-label");
+  const logoutBtn = document.getElementById("logout");
+  const modalRoot = document.getElementById("modal-root");
+
+  const state = {
+    screen: "loading",
+    session: null,
+    overview: null,
+    drafts: {},
+    modalOpen: false,
+    pollTimer: null,
+  };
+
+  const TARGET_OPTIONS = [
+    ["windows", "Windows PC"],
+    ["mac-mini", "Mac mini"],
+    ["hermes-contabo", "Hermes server"],
+    ["vast-production", "Vast GPU worker"],
+  ];
+
+  // ---------- helpers ----------
+  async function api(path, { method = "GET", body } = {}) {
+    const options = { method, credentials: "same-origin", headers: {} };
+    if (body !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(body);
+    }
+    const response = await fetch(path, options);
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (_) {
+      data = null;
+    }
+    if (!response.ok) {
+      const message = (data && data.detail) || `Request failed (${response.status})`;
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function esc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    }[char]));
+  }
+
+  function rel(stamp) {
+    if (!stamp) return "never";
+    const then = new Date(stamp).getTime();
+    if (Number.isNaN(then)) return "unknown";
+    const seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
+    if (seconds < 5) return "just now";
+    if (seconds < 60) return `${seconds}s ago`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+    return `${Math.floor(seconds / 86400)}d ago`;
+  }
+
+  let toastTimer = null;
+  function toast(message, bad = false) {
+    let node = document.querySelector(".toast");
+    if (!node) {
+      node = document.createElement("div");
+      node.className = "toast";
+      document.body.appendChild(node);
+    }
+    node.textContent = message;
+    node.classList.toggle("bad", bad);
+    requestAnimationFrame(() => node.classList.add("show"));
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => node.classList.remove("show"), 2600);
+  }
+
+  function setChrome({ signedIn, live: showLive }) {
+    logoutBtn.hidden = !signedIn;
+    live.hidden = !showLive;
+  }
+
+  function stopPolling() {
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  // ---------- setup ----------
+  function showSetup() {
+    state.screen = "setup";
+    setChrome({ signedIn: false, live: false });
+    subtitle.textContent = "First run on this desk";
+    view.innerHTML = `
+      <section class="hero">
+        <h2>Claim this remote desk</h2>
+        <p>Choose a PIN you will type on your phone. It is the only way in, so make it
+           something you remember but nobody else guesses.</p>
+      </section>
+      <form class="card" id="setup-form" novalidate>
+        <div id="setup-error"></div>
+        <div class="notice">Do this now, before you open this address on a network you do not trust.</div>
+        <div class="field">
+          <label for="pin">New PIN</label>
+          <input id="pin" class="pin" type="password" inputmode="numeric" autocomplete="new-password"
+                 minlength="6" required placeholder="At least 6 characters" />
+        </div>
+        <div class="field">
+          <label for="pin2">Repeat PIN</label>
+          <input id="pin2" class="pin" type="password" inputmode="numeric" autocomplete="new-password"
+                 minlength="6" required placeholder="Same PIN again" />
+        </div>
+        <button class="btn primary block" type="submit" id="setup-submit">Claim this desk</button>
+      </form>
+    `;
+
+    const form = document.getElementById("setup-form");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const pin = document.getElementById("pin").value;
+      const again = document.getElementById("pin2").value;
+      const errorBox = document.getElementById("setup-error");
+      errorBox.innerHTML = "";
+      if (pin.length < 6) {
+        errorBox.innerHTML = `<p class="error">Use at least 6 characters.</p>`;
+        return;
+      }
+      if (pin !== again) {
+        errorBox.innerHTML = `<p class="error">The two PINs do not match.</p>`;
+        return;
+      }
+      const button = document.getElementById("setup-submit");
+      button.disabled = true;
+      try {
+        await api("/api/setup", { method: "POST", body: { pin } });
+        await openDashboard();
+      } catch (error) {
+        button.disabled = false;
+        errorBox.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+      }
+    });
+  }
+
+  // ---------- login ----------
+  function showLogin(message = "") {
+    state.screen = "login";
+    setChrome({ signedIn: false, live: false });
+    subtitle.textContent = "Enter your PIN";
+    view.innerHTML = `
+      <section class="hero">
+        <h2>Welcome back</h2>
+        <p>Your computers are waiting. Enter the PIN you set on this desk.</p>
+      </section>
+      <form class="card" id="login-form" novalidate>
+        <div id="login-error">${message ? `<p class="error">${esc(message)}</p>` : ""}</div>
+        <div class="field">
+          <label for="pin">PIN</label>
+          <input id="pin" class="pin" type="password" inputmode="numeric"
+                 autocomplete="current-password" required autofocus placeholder="Your PIN" />
+        </div>
+        <button class="btn primary block" type="submit" id="login-submit">Unlock</button>
+      </form>
+    `;
+
+    const form = document.getElementById("login-form");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const pin = document.getElementById("pin").value;
+      const button = document.getElementById("login-submit");
+      const errorBox = document.getElementById("login-error");
+      button.disabled = true;
+      try {
+        await api("/api/login", { method: "POST", body: { pin } });
+        await openDashboard();
+      } catch (error) {
+        button.disabled = false;
+        errorBox.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+      }
+    });
+  }
+
+  // ---------- dashboard ----------
+  async function openDashboard() {
+    state.screen = "dashboard";
+    setChrome({ signedIn: true, live: true });
+    subtitle.textContent = "Steer your studio computers from your phone";
+    view.innerHTML = `<div class="card empty">Loading your computers…</div>`;
+    await refresh();
+    stopPolling();
+    state.pollTimer = setInterval(() => {
+      if (state.screen === "dashboard" && !state.modalOpen && !document.hidden) refresh();
+    }, 2500);
+  }
+
+  async function refresh() {
+    try {
+      state.overview = await api("/api/overview");
+      liveLabel.textContent = state.overview.demo ? "Demo" : "Live";
+      renderDashboard();
+    } catch (error) {
+      if (error.status === 401) {
+        stopPolling();
+        showLogin("Your session ended. Sign in again.");
+        return;
+      }
+      toast(error.message, true);
+    }
+  }
+
+  function deviceCard(device) {
+    const draft = state.drafts[device.id] || "";
+    const buttons = device.actions
+      .filter((action) => !action.needs_draft_id)
+      .map((action) => `
+        <button class="btn${action.confirm ? " confirm" : ""}" type="button"
+                data-act="send" data-device="${esc(device.id)}"
+                data-action="${esc(action.key)}">${esc(action.label)}</button>`)
+      .join("");
+
+    const draftAction = device.actions.find((action) => action.needs_draft_id);
+    const draftRow = draftAction ? `
+      <div class="draft-row">
+        <input type="number" inputmode="numeric" min="1" placeholder="Draft post ID"
+               aria-label="Draft post ID" value="${esc(draft)}"
+               data-draft-for="${esc(device.id)}" />
+        <button class="btn" type="button" data-act="send-draft" data-device="${esc(device.id)}"
+                data-action="${esc(draftAction.key)}">Open draft</button>
+      </div>` : "";
+
+    return `
+      <article class="card device" data-device-card="${esc(device.id)}">
+        <div class="device-head">
+          <div>
+            <h3 class="device-name">${esc(device.name)}</h3>
+            <p class="device-meta">
+              <span class="badge">${esc(device.target_label)}</span>
+              ${device.demo ? '<span class="badge demo">Demo</span>' : ""}
+            </p>
+          </div>
+          <span class="state ${device.online ? "online" : ""}">
+            <span class="dot"></span>${device.online ? "Online" : "Offline"}
+          </span>
+        </div>
+        <div class="actions">${buttons}</div>
+        ${draftRow}
+        <div class="device-foot">
+          <span class="seen">seen ${esc(rel(device.last_seen))}</span>
+          <button class="link-btn" type="button" data-act="remove" data-device="${esc(device.id)}"
+                  data-name="${esc(device.name)}">Remove</button>
+        </div>
+      </article>`;
+  }
+
+  function activityRow(command) {
+    const statusLabel = {
+      queued: "Queued",
+      delivered: "Sent",
+      done: "Done",
+      failed: "Failed",
+    }[command.status] || command.status;
+    const title = command.label + (command.draft_id ? ` #${command.draft_id}` : "");
+    const detail = command.detail ? ` · ${command.detail}` : "";
+    return `
+      <div class="entry">
+        <div class="entry-main">
+          <p class="entry-title">${esc(title)}</p>
+          <p class="entry-sub">${esc(command.device_name)} · ${esc(rel(command.created_at))}${esc(detail)}</p>
+        </div>
+        <span class="chip ${esc(command.status)}">${esc(statusLabel)}</span>
+      </div>`;
+  }
+
+  function renderDashboard() {
+    if (!state.overview || state.screen !== "dashboard") return;
+    const { devices, commands } = state.overview;
+    const focused = document.activeElement;
+    const focusKey = focused && focused.dataset && focused.dataset.draftFor;
+
+    const deviceMarkup = devices.length
+      ? devices.map(deviceCard).join("")
+      : `<div class="card empty">No computers yet. Pair one below and it will appear here.</div>`;
+
+    const activityMarkup = commands.length
+      ? commands.map(activityRow).join("")
+      : `<div class="card empty">Nothing sent yet. Pick a computer above and tap an action.</div>`;
+
+    view.innerHTML = `
+      <section>
+        <div class="section-head">
+          <h2>Computers</h2>
+          <button class="link-btn" type="button" data-act="pair">+ Pair a computer</button>
+        </div>
+        <div class="devices">${deviceMarkup}</div>
+      </section>
+      <section>
+        <div class="section-head"><h2>Activity</h2></div>
+        <div class="card activity">${activityMarkup}</div>
+      </section>
+    `;
+
+    if (focusKey) {
+      const restored = view.querySelector(`[data-draft-for="${focusKey}"]`);
+      if (restored) {
+        restored.focus();
+        const length = restored.value.length;
+        try {
+          restored.setSelectionRange(length, length);
+        } catch (_) {
+          /* number inputs ignore selection */
+        }
+      }
+    }
+  }
+
+  // ---------- actions ----------
+  function confirmSheet(title, message, confirmLabel) {
+    return new Promise((resolve) => {
+      state.modalOpen = true;
+      modalRoot.innerHTML = `
+        <div class="scrim" data-scrim="1">
+          <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+            <div class="sheet-head"><h2 id="confirm-title">${esc(title)}</h2></div>
+            <p>${esc(message)}</p>
+            <div class="sheet-actions">
+              <button class="btn primary block" type="button" data-confirm="yes">${esc(confirmLabel)}</button>
+              <button class="btn block" type="button" data-confirm="no">Cancel</button>
+            </div>
+          </div>
+        </div>`;
+      const finish = (answer) => {
+        state.modalOpen = false;
+        modalRoot.innerHTML = "";
+        modalRoot.onclick = null;
+        resolve(answer);
+      };
+      modalRoot.onclick = (event) => {
+        const choice = event.target.closest("[data-confirm]");
+        if (choice) finish(choice.dataset.confirm === "yes");
+        else if (event.target.matches("[data-scrim]")) finish(false);
+      };
+    });
+  }
+
+  function pairingSheet() {
+    state.modalOpen = true;
+    modalRoot.innerHTML = `
+      <div class="scrim" data-scrim="1">
+        <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="pair-title">
+          <div class="sheet-head">
+            <h2 id="pair-title">Pair a computer</h2>
+            <button class="btn ghost" type="button" data-close="1">Close</button>
+          </div>
+          <p>Choose what kind of computer this is. It decides which actions the phone may ask it for.</p>
+          <div class="field">
+            <label for="pair-target">Computer type</label>
+            <select id="pair-target">
+              ${TARGET_OPTIONS.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="pair-name">Name</label>
+            <input id="pair-name" type="text" maxlength="60" placeholder="Studio PC" value="Studio PC" />
+          </div>
+          <div id="pair-body"></div>
+          <div class="sheet-actions">
+            <button class="btn primary block" type="button" id="pair-create">Create pairing code</button>
+          </div>
+        </div>
+      </div>`;
+
+    const close = () => {
+      state.modalOpen = false;
+      modalRoot.innerHTML = "";
+      modalRoot.onclick = null;
+    };
+
+    modalRoot.onclick = async (event) => {
+      if (event.target.closest("[data-close]") || event.target.matches("[data-scrim]")) {
+        close();
+        return;
+      }
+      if (!event.target.closest("#pair-create")) return;
+
+      const target = document.getElementById("pair-target").value;
+      const name = document.getElementById("pair-name").value.trim() || "Studio computer";
+      const button = document.getElementById("pair-create");
+      button.disabled = true;
+      try {
+        const pairing = await api("/api/pairings", { method: "POST", body: { name, target } });
+        const origin = window.location.origin;
+        const command = `wtp-remote-agent --hub ${origin} --code ${pairing.code} --name "${name}"`;
+        document.getElementById("pair-body").innerHTML = `
+          <div class="code-box">
+            <span class="code" id="pair-code">${esc(pairing.code)}</span>
+            <button class="btn ghost" type="button" id="copy-code">Copy</button>
+          </div>
+          <p>On that computer, run this from your WTP Operator install. The code works once, for 15 minutes.</p>
+          <pre class="cmd" id="pair-cmd">${esc(command)}</pre>
+          <div class="sheet-actions">
+            <button class="btn block" type="button" id="copy-cmd">Copy the command</button>
+          </div>`;
+        document.getElementById("copy-code").addEventListener("click", () => copy(pairing.code));
+        document.getElementById("copy-cmd").addEventListener("click", () => copy(command));
+        button.textContent = "Create another code";
+        button.disabled = false;
+      } catch (error) {
+        button.disabled = false;
+        toast(error.message, true);
+      }
+    };
+  }
+
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Copied");
+    } catch (_) {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand("copy");
+        toast("Copied");
+      } catch (_) {
+        toast("Copy failed — select the text instead", true);
+      }
+      area.remove();
+    }
+  }
+
+  async function sendAction(deviceId, actionKey, draftId) {
+    const device = (state.overview.devices || []).find((item) => item.id === deviceId);
+    const action = device && device.actions.find((item) => item.key === actionKey);
+    if (!device || !action) return;
+
+    if (action.confirm) {
+      const ok = await confirmSheet(
+        `${action.label}?`,
+        `This will run "${action.label}" on ${device.name}.`,
+        action.label,
+      );
+      if (!ok) return;
+    }
+
+    try {
+      await api("/api/commands", {
+        method: "POST",
+        body: { device_id: deviceId, action: actionKey, draft_id: draftId ?? null },
+      });
+      toast(`Sent to ${device.name}`);
+      await refresh();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
+
+  // ---------- events ----------
+  view.addEventListener("click", async (event) => {
+    const trigger = event.target.closest("[data-act]");
+    if (!trigger) return;
+    const act = trigger.dataset.act;
+    const deviceId = trigger.dataset.device;
+
+    if (act === "pair") {
+      pairingSheet();
+      return;
+    }
+
+    if (act === "send") {
+      await sendAction(deviceId, trigger.dataset.action, null);
+      return;
+    }
+
+    if (act === "send-draft") {
+      const input = view.querySelector(`[data-draft-for="${deviceId}"]`);
+      const raw = input ? input.value.trim() : "";
+      const draftId = Number.parseInt(raw, 10);
+      if (!Number.isInteger(draftId) || draftId <= 0) {
+        toast("Enter the draft's post ID first", true);
+        if (input) input.focus();
+        return;
+      }
+      await sendAction(deviceId, trigger.dataset.action, draftId);
+      return;
+    }
+
+    if (act === "remove") {
+      const name = trigger.dataset.name || "this computer";
+      const ok = await confirmSheet(
+        "Remove computer?",
+        `${name} will stop accepting requests from this desk. You can pair it again later.`,
+        "Remove it",
+      );
+      if (!ok) return;
+      try {
+        await api(`/api/devices/${deviceId}`, { method: "DELETE" });
+        toast("Removed");
+        await refresh();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+  });
+
+  view.addEventListener("input", (event) => {
+    const input = event.target.closest("[data-draft-for]");
+    if (input) state.drafts[input.dataset.draftFor] = input.value;
+  });
+
+  logoutBtn.addEventListener("click", async () => {
+    stopPolling();
+    try {
+      await api("/api/logout", { method: "POST" });
+    } catch (_) {
+      /* signing out locally is enough */
+    }
+    state.overview = null;
+    showLogin();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.screen === "dashboard") refresh();
+  });
+
+  // ---------- boot ----------
+  (async function boot() {
+    try {
+      state.session = await api("/api/session");
+    } catch (_) {
+      view.innerHTML = `<div class="card empty">The desk is not answering. Check that the service is running.</div>`;
+      return;
+    }
+    if (!state.session.configured) showSetup();
+    else if (!state.session.authenticated) showLogin();
+    else openDashboard();
+  })();
+})();

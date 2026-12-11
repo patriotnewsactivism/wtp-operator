@@ -1,0 +1,46 @@
+services:
+  remote-desk:
+    build:
+      context: "${BASE44_PROJECT_ROOT:-.}"
+      dockerfile: Dockerfile.base44
+    command:
+      - python
+      - -m
+      - uvicorn
+      - wtp_operator.remote.hub:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "3000"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - "*"
+      - --reload
+      - --reload-dir
+      - /app/src
+    volumes:
+      - "${BASE44_PROJECT_ROOT:-.}:/app"
+      - remote-desk-data:/data
+    environment:
+      - WTP_REMOTE_DATA_DIR=/data
+      - WTP_REMOTE_HOST=0.0.0.0
+      - WTP_REMOTE_PORT=3000
+      - PYTHONPATH=/app/src
+      # Supplied by the platform; the hub adds a demo computer only when it is "1".
+      - BASE44_PREVIEW_MODE
+    ports:
+      - "3000:3000"
+    restart: on-failure
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/', timeout=4)
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 25s
+
+volumes:
+  remote-desk-data:

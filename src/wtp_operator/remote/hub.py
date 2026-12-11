@@ -1,0 +1,360 @@
+"""The remote desk hub: the phone UI plus the API your computers poll."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import secrets
+import time
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from wtp_operator.remote import actions as catalog
+from wtp_operator.remote.security import (
+    hash_pin,
+    hash_token,
+    new_pairing_code,
+    new_token,
+    sign,
+    unsign,
+    verify_pin,
+)
+from wtp_operator.remote.store import Store
+
+COOKIE_NAME = "wtp_remote_session"
+SESSION_TTL = 60 * 60 * 24 * 30
+ONLINE_WINDOW = 45  # seconds since last poll before a computer is shown offline
+LOGIN_WINDOW = 300  # seconds
+LOGIN_ATTEMPTS = 10
+
+WEB_DIR = Path(__file__).parent / "web"
+DEFAULT_DATA_DIR = Path(os.environ.get("WTP_REMOTE_DATA_DIR", "~/.wtp-remote")).expanduser()
+
+
+# --- request bodies -----------------------------------------------------
+class PinBody(BaseModel):
+    pin: str = Field(min_length=6, max_length=128)
+
+
+class CommandBody(BaseModel):
+    device_id: str
+    action: str
+    draft_id: int | None = Field(default=None, gt=0)
+
+
+class PairingBody(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    target: str
+
+
+class RegisterBody(BaseModel):
+    code: str = Field(min_length=4, max_length=32)
+    name: str = Field(min_length=1, max_length=60)
+    platform: str = Field(default="unknown", max_length=40)
+
+
+class ReportBody(BaseModel):
+    command_id: str
+    status: str
+    detail: str | None = Field(default=None, max_length=400)
+
+
+# --- app factory --------------------------------------------------------
+def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> FastAPI:
+    if data_dir is None:
+        data_dir = DEFAULT_DATA_DIR
+    if demo is None:
+        demo = (
+            os.environ.get("WTP_REMOTE_DEMO") == "1"
+            or os.environ.get("BASE44_PREVIEW_MODE") == "1"
+        )
+    store = Store(Path(data_dir) / "remote-desk.sqlite3")
+    store.init()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        tasks: list[asyncio.Task] = []
+        if app.state.demo:
+            _seed_demo_device(app.state.store)
+            tasks.append(asyncio.create_task(_demo_loop(app.state.store)))
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    app = FastAPI(title="WTP Remote Desk", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app.state.store = store
+    app.state.demo = bool(demo)
+    app.state.attempts = {}
+
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+
+    # --- auth helpers ---------------------------------------------------
+    def session_key() -> bytes:
+        key = store.get_setting("session_key")
+        if not key:
+            key = secrets.token_hex(32)
+            store.set_setting("session_key", key)
+        return key.encode("utf-8")
+
+    def is_configured() -> bool:
+        return store.get_setting("pin_hash") is not None
+
+    def phone(request: Request) -> bool:
+        # The cookie is only valid if it is signed with this desk's session key
+        # and has not expired; the key is regenerated with the database.
+        return unsign(session_key(), request.cookies.get(COOKIE_NAME), SESSION_TTL) is not None
+
+    def require_phone(request: Request) -> None:
+        if not phone(request):
+            raise HTTPException(status_code=401, detail="Sign in again")
+
+    def throttle(request: Request) -> None:
+        key = request.client.host if request.client else "unknown"
+        now = time.time()
+        recent = [t for t in app.state.attempts.get(key, []) if now - t < LOGIN_WINDOW]
+        if len(recent) >= LOGIN_ATTEMPTS:
+            raise HTTPException(status_code=429, detail="Too many attempts. Wait a few minutes.")
+        recent.append(now)
+        app.state.attempts[key] = recent
+
+    def set_session(response: Response, request: Request) -> None:
+        payload = {"exp": int(time.time()) + SESSION_TTL}
+        secure = request.url.scheme == "https"
+        response.set_cookie(
+            COOKIE_NAME,
+            sign(session_key(), payload),
+            max_age=SESSION_TTL,
+            httponly=True,
+            samesite="lax",
+            secure=secure,
+            path="/",
+        )
+
+    def agent_device(request: Request) -> dict:
+        header = request.headers.get("authorization", "")
+        if not header.lower().startswith("bearer "):
+            raise HTTPException(status_code=401, detail="Missing device token")
+        device = store.device_by_token(hash_token(header[7:].strip()))
+        if device is None:
+            raise HTTPException(status_code=401, detail="Unknown device token")
+        return device
+
+    # --- phone pages ----------------------------------------------------
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(WEB_DIR / "index.html")
+
+    @app.get("/api/session")
+    def session(request: Request) -> dict:
+        return {
+            "configured": is_configured(),
+            "authenticated": phone(request),
+            "demo": app.state.demo,
+        }
+
+    @app.post("/api/setup")
+    def setup(body: PinBody, request: Request, response: Response) -> dict:
+        if is_configured():
+            raise HTTPException(status_code=409, detail="This desk is already claimed")
+        throttle(request)
+        store.set_setting("pin_hash", hash_pin(body.pin))
+        set_session(response, request)
+        return {"ok": True}
+
+    @app.post("/api/login")
+    def login(body: PinBody, request: Request, response: Response) -> dict:
+        stored = store.get_setting("pin_hash")
+        if stored is None:
+            raise HTTPException(status_code=409, detail="Finish setup first")
+        throttle(request)
+        if not verify_pin(body.pin, stored):
+            raise HTTPException(status_code=401, detail="Wrong PIN")
+        set_session(response, request)
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(response: Response) -> dict:
+        response.delete_cookie(COOKIE_NAME, path="/")
+        return {"ok": True}
+
+    # --- phone API ------------------------------------------------------
+    @app.get("/api/overview", dependencies=[Depends(require_phone)])
+    def overview() -> dict:
+        store.expire_stale()
+        devices = []
+        for device in store.list_devices():
+            last = device.get("last_seen")
+            age = _age_seconds(last)
+            online = age is not None and age < ONLINE_WINDOW
+            devices.append(
+                {
+                    "id": device["id"],
+                    "name": device["name"],
+                    "target": device["target"],
+                    "target_label": catalog.TARGET_LABELS.get(device["target"], device["target"]),
+                    "demo": bool(device["demo"]),
+                    "online": online,
+                    "last_seen": last,
+                    "actions": catalog.actions_for(device["target"]),
+                }
+            )
+        commands = [
+            {
+                "id": command["id"],
+                "device_id": command["device_id"],
+                "device_name": command.get("device_name") or "Removed computer",
+                "action": command["action"],
+                "label": catalog.ALL_ACTIONS.get(command["action"], catalog.RemoteAction(
+                    command["action"], command["action"])).label,
+                "draft_id": command["draft_id"],
+                "status": command["status"],
+                "detail": command["detail"],
+                "created_at": command["created_at"],
+                "updated_at": command["updated_at"],
+            }
+            for command in store.recent_commands()
+        ]
+        return {"devices": devices, "commands": commands, "demo": app.state.demo}
+
+    @app.post("/api/commands", dependencies=[Depends(require_phone)])
+    def send_command(body: CommandBody) -> dict:
+        device = store.get_device(body.device_id)
+        if device is None:
+            raise HTTPException(status_code=404, detail="That computer is not paired")
+        try:
+            catalog.build_request(device["target"], body.action, body.draft_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        command = store.create_command(device["id"], body.action, body.draft_id)
+        return {"ok": True, "command": command}
+
+    @app.post("/api/pairings", dependencies=[Depends(require_phone)])
+    def create_pairing(body: PairingBody) -> dict:
+        if body.target not in catalog.TARGET_LABELS:
+            raise HTTPException(status_code=400, detail="Unknown computer type")
+        code = new_pairing_code()
+        store.create_pairing(hash_token(code), body.name, body.target)
+        return {"ok": True, "code": code, "expires_in": 900, "target": body.target}
+
+    @app.delete("/api/devices/{device_id}", dependencies=[Depends(require_phone)])
+    def remove_device(device_id: str) -> dict:
+        if store.get_device(device_id) is None:
+            raise HTTPException(status_code=404, detail="That computer is not paired")
+        store.remove_device(device_id)
+        return {"ok": True}
+
+    # --- computer (agent) API -------------------------------------------
+    @app.post("/api/agent/register")
+    def register(body: RegisterBody, request: Request) -> JSONResponse:
+        throttle(request)
+        pairing = store.consume_pairing(hash_token(body.code.strip().upper()))
+        if pairing is None:
+            raise HTTPException(status_code=401, detail="Pairing code is invalid or expired")
+        token = new_token()
+        device = store.add_device(pairing["name"], pairing["target"], hash_token(token))
+        return JSONResponse(
+            {
+                "device_id": device["id"],
+                "token": token,
+                "target": device["target"],
+                "name": device["name"],
+            }
+        )
+
+    @app.post("/api/agent/poll")
+    def poll(request: Request, device: dict = Depends(agent_device)) -> dict:
+        store.touch_device(device["id"])
+        pending = store.pending_commands(device["id"])
+        for command in pending:
+            store.mark_delivered(command["id"])
+        return {
+            "commands": [
+                {
+                    "id": command["id"],
+                    "action": command["action"],
+                    "draft_id": command["draft_id"],
+                }
+                for command in pending
+            ]
+        }
+
+    @app.post("/api/agent/report")
+    def report(body: ReportBody, device: dict = Depends(agent_device)) -> dict:
+        command = store.get_command(body.command_id)
+        if command is None or command["device_id"] != device["id"]:
+            raise HTTPException(status_code=404, detail="Unknown command")
+        if body.status not in ("done", "failed"):
+            raise HTTPException(status_code=400, detail="Unsupported result")
+        store.finish_command(command["id"], body.status, body.detail)
+        return {"ok": True}
+
+    return app
+
+
+def _age_seconds(stamp: str | None) -> float | None:
+    if not stamp:
+        return None
+    try:
+        seen = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - seen).total_seconds()
+
+
+def _seed_demo_device(store: Store) -> None:
+    if store.demo_device() is None:
+        store.add_device(
+            "Studio PC (demo)", "windows", hash_token(new_token()), demo=True
+        )
+
+
+async def _demo_loop(store: Store) -> None:
+    """Answer commands for the built-in demo computer so the desk is usable at once."""
+    while True:
+        await asyncio.sleep(2)
+        device = store.demo_device()
+        if device is None:
+            continue
+        store.touch_device(device["id"])
+        for command in store.pending_commands(device["id"]):
+            store.mark_delivered(command["id"])
+            await asyncio.sleep(1.2)
+            try:
+                status, detail = catalog.simulate_execution(
+                    device["target"], command["action"], command["draft_id"]
+                )
+            except ValueError as exc:
+                status, detail = "failed", str(exc)
+            store.finish_command(command["id"], status, detail)
+
+
+app = create_app()
+
+
+def main() -> int:
+    import uvicorn
+
+    uvicorn.run(
+        "wtp_operator.remote.hub:app",
+        host=os.environ.get("WTP_REMOTE_HOST", "0.0.0.0"),
+        port=int(os.environ.get("WTP_REMOTE_PORT", "3000")),
+        proxy_headers=True,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

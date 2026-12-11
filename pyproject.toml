@@ -27,6 +27,8 @@ dependencies = [
     "httpx>=0.27.0",
     "websockets>=12.0",
     "python-dotenv>=1.0.1",
+    "fastapi>=0.110.0",
+    "uvicorn[standard]>=0.29.0",
 ]
 
 [project.optional-dependencies]
@@ -50,6 +52,8 @@ voice = [
 wtp-operator = "wtp_operator.cli:main"
 wtp-demo = "wtp_operator.demo:run_demo"
 wtp-benchmark = "wtp_operator.benchmarks.runner:main"
+wtp-remote = "wtp_operator.remote.hub:main"
+wtp-remote-agent = "wtp_operator.remote.agent:main"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

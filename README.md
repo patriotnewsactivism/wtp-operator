@@ -278,6 +278,19 @@ wtp-remote-agent --hub https://desk.example.com --code ABCD-2345 --name "Studio 
 On Windows the same thing is one command from the repo, which sets up the venv and the agent
 for you: `.\scripts\pair_remote_agent.ps1 -Hub https://desk.example.com -Code ABCD-2345`
 
+To keep it running in the background, install it once as a logon task:
+
+```powershell
+.\scripts\install_remote_agent.ps1 -Hub https://desk.example.com -Code ABCD-2345
+```
+
+That bundles the agent into `%LOCALAPPDATA%\WTP_RemoteAgent`, installs it into its own virtual
+environment, and registers the "WTP Remote Agent" scheduled task: it starts at every logon, runs
+without a console window, and appends to `agent.log` in that folder. `-Status` shows the task,
+the pairing and the last log lines; `-Uninstall [-Purge]` removes it. It runs in your desktop
+session rather than as a Windows service because the actions use Windows UI Automation, which a
+service in session 0 cannot reach.
+
 The computer type you pick while pairing decides what it accepts (the same table as the
 Atlas handoff below): servers only report `system.status`; the Windows PC can open the draft
 list, a single draft by post ID, and DaVinci Resolve; the Mac mini can also open Final Cut

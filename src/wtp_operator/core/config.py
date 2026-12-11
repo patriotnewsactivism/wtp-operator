@@ -126,22 +126,24 @@ def expand_path(path: str) -> str:
 
 def load_config(config_path: Path | str | None = None) -> Settings:
     """Load configuration from YAML file with env overrides."""
-    settings = Settings()
+    data = {}
 
     if config_path:
         config_path = Path(config_path)
         if config_path.exists():
             with open(config_path, "r", encoding="utf-8") as f:
-                yaml_data = yaml.safe_load(f) or {}
+                data = yaml.safe_load(f) or {}
+            mapping = data.get("scene_mapping", {})
+            if "mapping" not in mapping:
+                data["scene_mapping"] = {"mapping": mapping}
 
-            # Apply YAML values to settings
-            for section, values in yaml_data.items():
-                if hasattr(settings, section) and isinstance(values, dict):
-                    section_obj = getattr(settings, section)
-                    if isinstance(section_obj, BaseModel):
-                        for key, value in values.items():
-                            if hasattr(section_obj, key):
-                                setattr(section_obj, key, value)
+    for section, overrides in Settings().model_dump(exclude_unset=True).items():
+        data.setdefault(section, {}).update(overrides)
+
+    settings = Settings(**data)
+    settings.obs.password = settings.obs.password or os.environ.get("WTP_OBS_PASSWORD", "")
+    settings.obs.rehearsal_password = settings.obs.rehearsal_password or os.environ.get("WTP_OBS_REHEARSAL_PASSWORD", "")
+    settings.planner.api_key = settings.planner.api_key or os.environ.get("WTP_PLANNER_API_KEY", "")
 
     # Expand paths in config
     if settings.app.audit_log_dir:

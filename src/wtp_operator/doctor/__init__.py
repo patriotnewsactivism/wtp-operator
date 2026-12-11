@@ -111,7 +111,7 @@ class Doctor:
     async def _check_dependencies(self) -> None:
         """Check core dependencies."""
         required = {
-            "obs_websocket_py": "obs-websocket-py",
+            "obswebsocket": "obs-websocket-py",
             "playwright": "playwright",
             "pywinauto": "pywinauto",
             "pydantic": "pydantic",

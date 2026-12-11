@@ -4,7 +4,9 @@ Console with typed command box, push-to-talk, current target, proposed action, r
 """
 from __future__ import annotations
 
+import argparse
 import asyncio
+from concurrent.futures import CancelledError
 import threading
 import sys
 import os
@@ -16,10 +18,11 @@ import queue
 
 from loguru import logger
 
-from wtp_operator.core.config import load_config, get_settings
+from wtp_operator.core.config import get_settings
 from wtp_operator.core.operator import WTPOperator
 from wtp_operator.core.models import ActionStatus
-from wtp_operator.windows_voice import listen_once
+from wtp_operator.avatar import OperatorAvatar
+from wtp_operator.windows_voice import listen_once, speak_feedback
 
 
 class AsyncTkinter:
@@ -65,10 +68,19 @@ class AsyncTkinter:
 class WTPGUI:
     """Main GUI application."""
 
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, *, desktop: bool = False, listen: bool = False, command: str = ""):
         self.root = root
+        self.chrome = None
+        if desktop:
+            from wtp_operator.browser.desktop import ChromeOperator
+            self.chrome = ChromeOperator()
         mic = os.environ.get("WTP_OPERATOR_MIC", "").strip()
         self.root.title("WTP Operator - Voice Rehearsal" if mic and get_settings().app.demo_mode else "WTP Operator")
+        if desktop:
+            self.root.title("WTP Operator - Desktop")
+        self.avatar = OperatorAvatar(root, "Atlas") if desktop else None
+        self.speaking_done = threading.Event()
+        self.speaking = False
         self.root.geometry("900x700")
         self.root.minsize(800, 600)
 
@@ -102,6 +114,8 @@ class WTPGUI:
         self.last_result = "—"
         self.can_undo_flag = False
         self.is_processing = False
+        self.command_future = None
+        self.closing = False
         self.voice_busy = False
         self.voice_results = queue.Queue()
 
@@ -111,7 +125,16 @@ class WTPGUI:
         self._bind_keys()
 
         # Initialize operator
-        self._init_operator()
+        if self.chrome:
+            self.operator_ready = True
+            self._update_status("connected", "Desktop ready")
+            self.cmd_entry.focus()
+            if listen:
+                self.root.after(650, self._on_push_to_talk)
+            elif command:
+                self.root.after(0, lambda: self._submit_command(command))
+        else:
+            self._init_operator()
 
         # Periodic updates
         self._update_loop()
@@ -219,6 +242,7 @@ class WTPGUI:
 
         self.log_text = scrolledtext.ScrolledText(
             log_frame,
+            height=10,
             bg=self.colors["card"],
             fg=self.colors["fg"],
             insertbackground=self.colors["fg"],
@@ -247,7 +271,7 @@ class WTPGUI:
         self.ptt_indicator.pack(side=tk.LEFT, padx=(0, 8))
         self._draw_mic_icon(False)
 
-        self.voice_btn = ttk.Button(ptt_frame, text="Listen", command=self._on_push_to_talk)
+        self.voice_btn = ttk.Button(ptt_frame, text="Listen and run" if self.chrome else "Listen", command=self._on_push_to_talk)
         self.voice_btn.pack(side=tk.LEFT, padx=(0, 8))
         if sys.platform != "win32":
             self.voice_btn.config(state=tk.DISABLED)
@@ -294,7 +318,12 @@ class WTPGUI:
             try:
                 self.operator = future.result()
                 self.operator_ready = True
-                self._update_status("connected", "Ready")
+                if self.operator.demo_mode:
+                    self._update_status("connected", "Demo")
+                elif self.operator.obs and self.operator.obs.connected:
+                    self._update_status("connected", "OBS dry run" if self.operator.dry_run else "OBS connected")
+                else:
+                    self._update_status("error", "OBS disconnected")
                 self._log("WTP Operator ready", "success")
                 self.send_btn.config(state=tk.NORMAL)
                 self.cmd_entry.focus()
@@ -323,6 +352,11 @@ class WTPGUI:
             return
 
         self.cmd_entry.delete(0, tk.END)
+        self._submit_command(command)
+
+    def _submit_command(self, command: str):
+        if not self.operator_ready or self.is_processing or self.closing:
+            return
         self.is_processing = True
         self.send_btn.config(state=tk.DISABLED)
         self.stop_btn.config(state=tk.NORMAL)
@@ -330,26 +364,44 @@ class WTPGUI:
         self._log(f"> {command}", "accent")
         self._update_target("Processing...")
         self._update_action("Planning...")
+        if self.avatar:
+            self.avatar.show("Working")
 
         def cmd_done(future):
             try:
                 result = future.result()
-                self._handle_result(result)
+                if self.chrome:
+                    self._update_target("Chrome")
+                    self._update_action("Scroll to Latest Reporting")
+                    self._update_result(result)
+                    self._log(f"In view: {result}", "success")
+                    self._speak_status("Latest story in view.")
+                else:
+                    self._handle_result(result)
+            except CancelledError:
+                self._update_result("Stopped")
             except Exception as e:
                 self._log(f"Error: {e}", "error")
                 self._update_result(f"Error: {e}")
             finally:
+                if self.avatar and not self.speaking:
+                    self.avatar.hide()
                 self.is_processing = False
                 self.send_btn.config(state=tk.NORMAL)
                 self.stop_btn.config(state=tk.DISABLED)
                 self._update_undo_button()
 
-        future = self.async_tk.run_coro(self.operator.execute_command(command))
-        future.add_done_callback(cmd_done)
+        task = self.chrome.execute(command) if self.chrome else self.operator.execute_command(command)
+        self.command_future = self.async_tk.run_coro(task)
+        self.command_future.add_done_callback(
+            lambda future: self.async_tk.schedule_ui(lambda: cmd_done(future)) if not self.closing else None
+        )
 
     def _stop_execution(self):
         """Stop current execution."""
-        if self.operator and self.operator.cancel():
+        if self.chrome and self.command_future and self.command_future.cancel():
+            self._update_action("Stopped")
+        elif self.operator and self.operator.cancel():
             self._log("Cancellation requested", "warning")
             self._update_action("Cancelling...")
         else:
@@ -396,7 +448,17 @@ class WTPGUI:
         if result.actions:
             last_action = result.actions[-1]
             if last_action.status == ActionStatus.SUCCESS:
-                self._update_result("Success")
+                observed = last_action.result or {}
+                if "program_scene" in observed:
+                    self._update_target("OBS")
+                    self._update_action("Read studio status")
+                    self._update_result(f"Program: {observed['program_scene']}\nPreview: {observed.get('preview_scene') or '—'}")
+                    self._log(f"Program: {observed['program_scene']}")
+                    self._log(f"Preview: {observed.get('preview_scene') or '—'}")
+                elif observed.get("dry_run"):
+                    self._update_result("Dry run")
+                else:
+                    self._update_result(observed.get("preview_scene") or "Success")
             else:
                 self._update_result(f"Failed: {last_action.error}")
 
@@ -447,17 +509,19 @@ class WTPGUI:
 
     def _on_push_to_talk(self, event=None):
         """Start one bounded listening session, without sending an action."""
-        if sys.platform != "win32" or self.voice_busy or self.is_processing or not self.operator_ready:
+        if sys.platform != "win32" or self.voice_busy or self.speaking or self.is_processing or not self.operator_ready:
             return "break"
         self.voice_busy = True
         self.voice_btn.config(state=tk.DISABLED)
         self._draw_mic_icon(True)
         mic = os.environ.get("WTP_OPERATOR_MIC", "").strip() or "Windows default mic"
-        self._log(f"Listening for one studio cue on {mic}...", "info")
+        self._log(f"Listening on {mic}. Speak now.", "info")
+        if self.chrome:
+            self.root.bell()
 
         def worker():
             try:
-                self.voice_results.put((listen_once(), None))
+                self.voice_results.put((listen_once(desktop=self.chrome is not None), None))
             except (RuntimeError, OSError) as exc:
                 self.voice_results.put(("", str(exc)))
             except Exception:
@@ -466,8 +530,29 @@ class WTPGUI:
         threading.Thread(target=worker, daemon=True).start()
         return "break"
 
+    def _speak_status(self, message: str) -> None:
+        if not self.avatar or not get_settings().voice.tts_enabled or self.voice_busy:
+            return
+        self.speaking = True
+        self.speaking_done.clear()
+        self.avatar.show("Speaking")
+
+        def speak():
+            try:
+                speak_feedback(message)
+            except Exception:
+                logger.warning("Windows speech feedback was unavailable")
+            finally:
+                self.speaking_done.set()
+
+        threading.Thread(target=speak, daemon=True).start()
+
     def _update_loop(self):
         """Periodic UI updates."""
+        if self.speaking and self.speaking_done.is_set():
+            self.speaking = False
+            if self.avatar and not self.is_processing:
+                self.avatar.hide()
         try:
             cue, error = self.voice_results.get_nowait()
         except queue.Empty:
@@ -479,7 +564,9 @@ class WTPGUI:
             if error:
                 self._log(error, "warning")
             elif cue:
-                if self.cmd_entry.get().strip():
+                if self.chrome:
+                    self._submit_command(cue)
+                elif self.cmd_entry.get().strip():
                     self._log(f"Heard: {cue}. Your typed command was left unchanged.", "info")
                 else:
                     self.cmd_entry.insert(0, cue)
@@ -488,36 +575,42 @@ class WTPGUI:
             else:
                 self._log("No clear cue heard. Try again.", "warning")
         if self.operator_ready and self.operator:
-            # Check for external preview changes
-            if hasattr(self.operator.obs, '_preview_changed_externally') and self.operator.obs._preview_changed_externally:
-                self._log("⚠ Preview changed externally!", "warning")
-                self.operator.obs._preview_changed_externally = False
+            self._update_undo_button()
 
         self.root.after(500, self._update_loop)
 
     def _on_close(self):
         """Handle window close."""
+        if self.closing:
+            return
+        self.closing = True
         self._log("Shutting down...", "info")
 
-        def shutdown_done(future):
+        def finish_shutdown():
             self.async_tk.stop_loop()
             self.root.destroy()
 
-        if self.operator:
-            future = self.async_tk.run_coro(self.operator.shutdown())
-            future.add_done_callback(shutdown_done)
+        if self.chrome or self.operator:
+            if self.chrome and self.command_future:
+                self.command_future.cancel()
+            task = self.chrome.close() if self.chrome else self.operator.shutdown()
+            future = self.async_tk.run_coro(task)
+            future.add_done_callback(lambda _: self.async_tk.schedule_ui(finish_shutdown))
         else:
-            self.async_tk.stop_loop()
-            self.root.destroy()
+            finish_shutdown()
 
 
 def main():
     """Main entry point for GUI."""
-    # Load config early
-    load_config()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--desktop", action="store_true", help="Open the desktop workflow interface")
+    startup = parser.add_mutually_exclusive_group()
+    startup.add_argument("--listen", action="store_true", help="Listen for one desktop command on startup")
+    startup.add_argument("--command", default="", help="Run one typed desktop command on startup")
+    args = parser.parse_args()
 
     root = tk.Tk()
-    app = WTPGUI(root)
+    WTPGUI(root, desktop=bool(args.desktop or args.listen or args.command), listen=args.listen, command=args.command)
     root.mainloop()
 
 

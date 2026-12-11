@@ -49,6 +49,10 @@ class UIAAdapter:
         self._state = UIAState()
         self._backend = self.uia_config.backend
 
+    @property
+    def connected(self) -> bool:
+        return self._state.connected
+
     def start(self, app_path: str | None = None, window_title: str | None = None) -> bool:
         """Launch or connect to application."""
         try:

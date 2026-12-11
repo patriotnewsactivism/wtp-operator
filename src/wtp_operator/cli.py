@@ -2,6 +2,7 @@
 CLI entry point for WTP Operator.
 """
 import asyncio
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
 
-from wtp_operator.core.config import load_config, get_settings
+from wtp_operator.core.config import get_settings
 from wtp_operator.core.operator import WTPOperator, wtp_operator
 from wtp_operator.core.models import ActionKind, ActionStatus, RunContext
 from wtp_operator.doctor import run_doctor
@@ -37,8 +38,10 @@ def cli(ctx, config, demo, dry_run, log_level):
     setup_logging(log_level)
 
     # Load config
-    config_path = Path(config) if config else None
-    settings = load_config(config_path)
+    if config:
+        os.environ["WTP_CONFIG_PATH"] = str(Path(config).resolve())
+        get_settings.cache_clear()
+    settings = get_settings().model_copy(deep=True)
 
     # Override from CLI
     if demo is not None:
@@ -59,7 +62,7 @@ def run(ctx, command, interactive):
     settings = ctx.obj["settings"]
 
     async def _run():
-        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+        async with wtp_operator(demo_mode=settings.app.demo_mode, dry_run=settings.app.dry_run) as op:
             if command:
                 result = await op.execute_command(command)
                 _print_result(result)
@@ -133,7 +136,7 @@ def preview_hank(ctx):
     settings = ctx.obj["settings"]
 
     async def _preview():
-        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+        async with wtp_operator(demo_mode=settings.app.demo_mode, dry_run=settings.app.dry_run) as op:
             result = await op.preview_hank_solo()
             _print_action_result("Preview Hank Solo", result)
 
@@ -147,7 +150,7 @@ def preview_marcus(ctx):
     settings = ctx.obj["settings"]
 
     async def _preview():
-        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+        async with wtp_operator(demo_mode=settings.app.demo_mode, dry_run=settings.app.dry_run) as op:
             result = await op.preview_marcus()
             _print_action_result("Preview Marcus", result)
 
@@ -161,7 +164,7 @@ def restore(ctx):
     settings = ctx.obj["settings"]
 
     async def _restore():
-        async with wtp_operator(demo_mode=settings.app.demo_mode) as op:
+        async with wtp_operator(demo_mode=settings.app.demo_mode, dry_run=settings.app.dry_run) as op:
             result = await op.restore_preview()
             _print_action_result("Restore Preview", result)
 

@@ -265,8 +265,16 @@ class MockPlanner(BasePlanner):
                 # Clone actions with run_id
                 result = []
                 for action in actions:
-                    action_copy = action.model_copy()
+                    action_copy = action.model_copy(deep=True)
                     action_copy.run_id = context.run_id
+                    mapped_scene = self.settings.scene_mapping.mapping.get(action_copy.observed_target_id)
+                    if mapped_scene and action_copy.kind in (
+                        ActionKind.CMD_PREVIEW_HANK_SOLO, ActionKind.CMD_PREVIEW_MARCUS,
+                    ):
+                        for precondition in action_copy.preconditions:
+                            if precondition.kind == "scene_exists":
+                                precondition.target = mapped_scene
+                        action_copy.expected_result.expected = mapped_scene
                     result.append(action_copy)
                 return result
 

@@ -6,13 +6,15 @@ Never exposes SetCurrentProgramScene, transitions, streaming, or recording contr
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import uuid
 from datetime import datetime
 from typing import Any
 from contextlib import asynccontextmanager
 
-import websockets
+from websockets.legacy.client import WebSocketClientProtocol, connect
 from loguru import logger
 from pydantic import BaseModel, Field
 
@@ -88,13 +90,14 @@ class OBSAdapter:
         self.host = host or self.settings.obs.host
         self.port = port or self.settings.obs.port
         self.password = password or self.settings.obs.password
-        self.ws: websockets.WebSocketClientProtocol | None = None
+        self.ws: WebSocketClientProtocol | None = None
         self.session_id: str | None = None
         self._request_id = 0
         self._pending: dict[str, asyncio.Future] = {}
         self._receive_task: asyncio.Task | None = None
         self._connected = False
         self._previous_preview: str | None = None
+        self._expected_preview: str | None = None
         self._preview_changed_externally = False
 
     @property
@@ -105,26 +108,28 @@ class OBSAdapter:
         """Connect to OBS WebSocket and authenticate."""
         try:
             uri = f"ws://{self.host}:{self.port}"
-            self.ws = await websockets.connect(uri, ping_interval=20, ping_timeout=10)
+            self.ws = await connect(uri, ping_interval=20, ping_timeout=10)
 
             # Wait for Hello
-            hello_msg = await self.ws.recv()
+            hello_msg = await asyncio.wait_for(self.ws.recv(), timeout=10)
             hello = json.loads(hello_msg)
             if hello.get("op") != OBSOpCode.HELLO:
                 raise ConnectionError(f"Expected Hello, got {hello}")
 
             # Identify
-            identify = OBSRequest(
-                op=OBSOpCode.IDENTIFY,
-                d={
-                    "rpcVersion": 1,
-                    "authentication": self.password if self.password else None,
-                },
-            )
+            identify_data = {"rpcVersion": 1, "eventSubscriptions": 1 << 2}
+            auth = hello.get("d", {}).get("authentication")
+            if auth:
+                if not self.password:
+                    raise ConnectionError("OBS requires WTP_OBS_PASSWORD")
+                secret = base64.b64encode(hashlib.sha256((self.password + auth["salt"]).encode()).digest())
+                response = hashlib.sha256(secret + auth["challenge"].encode()).digest()
+                identify_data["authentication"] = base64.b64encode(response).decode("ascii")
+            identify = OBSRequest(op=OBSOpCode.IDENTIFY, d=identify_data)
             await self.ws.send(identify.model_dump_json(exclude_none=True))
 
             # Wait for Identified
-            identified_msg = await self.ws.recv()
+            identified_msg = await asyncio.wait_for(self.ws.recv(), timeout=10)
             identified = json.loads(identified_msg)
             if identified.get("op") != OBSOpCode.IDENTIFIED:
                 raise ConnectionError(f"Expected Identified, got {identified}")
@@ -139,7 +144,7 @@ class OBSAdapter:
 
         except Exception as e:
             logger.error(f"Failed to connect to OBS: {e}")
-            self._connected = False
+            await self.disconnect()
             return False
 
     async def disconnect(self) -> None:
@@ -175,7 +180,7 @@ class OBSAdapter:
                         event_type = data.get("d", {}).get("eventType")
                         if event_type == "CurrentPreviewSceneChanged":
                             scene_name = data.get("d", {}).get("eventData", {}).get("sceneName")
-                            if scene_name and scene_name != self._previous_preview:
+                            if self._expected_preview and scene_name and scene_name != self._expected_preview:
                                 self._preview_changed_externally = True
                                 logger.warning(f"Preview changed externally to: {scene_name}")
 
@@ -253,14 +258,25 @@ class OBSAdapter:
             raise RuntimeError("Studio Mode is disabled. Cannot set preview scene.")
 
         # Save current preview for potential undo
+        program = await self.get_program_scene()
         self._previous_preview = await self.get_preview_scene()
+        self._expected_preview = scene_name
         self._preview_changed_externally = False
 
-        response = await self._send_request(
-            OBSRequestType.SET_CURRENT_PREVIEW_SCENE,
-            {"sceneName": scene_name},
-        )
-        return response.get("result", False)
+        try:
+            await self._send_request(OBSRequestType.SET_CURRENT_PREVIEW_SCENE, {"sceneName": scene_name})
+            deadline = asyncio.get_running_loop().time() + 2
+            while await self.get_preview_scene() != scene_name:
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise RuntimeError("OBS Preview did not match the requested scene")
+                await asyncio.sleep(0.05)
+            if await self.get_program_scene() != program:
+                raise RuntimeError("OBS Program changed during the Preview operation")
+        except Exception:
+            self._previous_preview = None
+            self._expected_preview = None
+            raise
+        return True
 
     async def get_full_state(self) -> OBSState:
         """Get complete OBS state snapshot."""
@@ -275,7 +291,8 @@ class OBSAdapter:
 
             state.studio_mode = OBSStudioMode.ENABLED if await self.get_studio_mode() else OBSStudioMode.DISABLED
             state.program_scene = await self.get_program_scene()
-            state.preview_scene = await self.get_preview_scene()
+            if state.studio_mode == OBSStudioMode.ENABLED:
+                state.preview_scene = await self.get_preview_scene()
 
             scene_names = await self.get_scene_list()
             state.scenes = [
@@ -299,13 +316,14 @@ class OBSAdapter:
 
     async def undo_preview(self) -> bool:
         """Restore previous preview scene."""
-        if not self.can_undo():
+        if not self.can_undo() or await self.get_preview_scene() != self._expected_preview:
             raise RuntimeError("Undo not available: no previous preview or preview changed externally")
 
         target = self._previous_preview
+        restored = await self.set_preview_scene(target)
         self._previous_preview = None
-        self._preview_changed_externally = False
-        return await self.set_preview_scene(target)
+        self._expected_preview = None
+        return restored
 
     # ==================== High-level Action Execution ====================
 
@@ -357,12 +375,13 @@ class OBSAdapter:
 
             elif action.kind == ActionKind.CMD_WHAT_ON_PROGRAM:
                 program = await self.get_program_scene()
-                preview = await self.get_preview_scene()
                 studio_mode = await self.get_studio_mode()
+                preview = await self.get_preview_scene() if studio_mode else None
                 observed_state = {
                     "program_scene": program,
                     "preview_scene": preview,
                     "studio_mode": studio_mode,
+                    "success": True,
                 }
 
             elif action.kind == ActionKind.CMD_PREVIEW_HANK_SOLO:
@@ -454,7 +473,7 @@ class OBSAdapter:
             # Program should not have changed (we don't track old program here)
             return True
         elif expected.kind == "success":
-            return observed.get("success", False)
+            return observed.get("success", observed.get("connected", False) and not observed.get("error"))
         return True
 
     def _map_scene_name(self, display_name: str) -> str | None:

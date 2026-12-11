@@ -260,6 +260,19 @@ pip uninstall wtp-operator
 
 ## Development
 
+### Atlas device handoff
+
+`python -m wtp_operator.desktop_actions` accepts one JSON action on standard input and returns one JSON result. The Atlas integration should send local app actions to the selected computer's runner. No listener is started by this command.
+
+| Target | Available actions |
+| --- | --- |
+| `windows` | `system.status`, `news.drafts.open`, `news.draft.open`, `editor.resolve.open` |
+| `mac-mini` | `system.status`, `news.drafts.open`, `news.draft.open`, `editor.resolve.open`, `editor.final_cut.open` |
+| `hermes-contabo` | `system.status` over the existing SSH alias |
+| `vast-production` | `system.status` verifies assigned instance `61836213` and its RTX 4090 |
+
+Example request: `{"target":"windows","action":"news.draft.open","draft_id":42}`. The draft ID comes from WordPress. `launch_requested` means the operating system accepted the launch, which can still lead to a login screen. The runner exposes no purchase, publish, or render command. The live Atlas Desk tab still needs an authenticated integration that routes these actions to each device.
+
 ### Run Tests
 ```bash
 pytest src/wtp_operator/tests -v

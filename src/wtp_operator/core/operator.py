@@ -87,7 +87,6 @@ class WTPOperator:
             self.uia.start()
         else:
             self.uia = UIAAdapter()
-            self.uia.start()
 
         # Initialize planner
         self.planner = create_planner()
@@ -174,38 +173,10 @@ class WTPOperator:
 
     async def _execute_action(self, action: PlannerAction, run_context: RunContext) -> ActionResult:
         """Execute a single action using the appropriate adapter."""
-        if self.dry_run:
+        if self.dry_run and not self.demo_mode and action.kind not in (
+            ActionKind.OBS_GET_STATUS, ActionKind.CMD_WHAT_ON_PROGRAM,
+        ):
             logger.info(f"DRY RUN: Would execute {action.kind.value}")
-            # For OBS preview actions, still call adapter to track undo state
-            if self.obs and action.kind in (
-                ActionKind.OBS_SET_PREVIEW,
-                ActionKind.CMD_PREVIEW_HANK_SOLO,
-                ActionKind.CMD_PREVIEW_MARCUS,
-                ActionKind.CMD_RESTORE_PREVIEW,
-                ActionKind.OBS_UNDO_PREVIEW,
-            ):
-                return await self.obs.execute_action(action, run_context)
-
-            # For browser actions, still call adapter for proper verification
-            if self.browser and action.kind in (
-                ActionKind.BROWSER_NAVIGATE,
-                ActionKind.BROWSER_CLICK,
-                ActionKind.BROWSER_TYPE,
-                ActionKind.BROWSER_GET_TEXT,
-                ActionKind.BROWSER_SCREENSHOT,
-            ):
-                return await self.browser.execute_action(action, run_context)
-
-            # For UIA actions, still call adapter for proper verification
-            if self.uia and action.kind in (
-                ActionKind.UIA_FIND_WINDOW,
-                ActionKind.UIA_CLICK,
-                ActionKind.UIA_TYPE,
-                ActionKind.UIA_GET_TEXT,
-                ActionKind.UIA_SCREENSHOT,
-            ):
-                return await self.uia.execute_action(action, run_context)
-
             return ActionResult(
                 action_id=action.action_id,
                 run_id=run_context.run_id,
@@ -248,6 +219,8 @@ class WTPOperator:
         ):
             if not self.uia:
                 raise RuntimeError("UIA adapter not initialized")
+            if not self.uia.connected and not self.uia.start():
+                raise RuntimeError("Could not open the UI Automation fixture")
             return self.uia.execute_action(action, run_context)
 
         else:
@@ -318,15 +291,12 @@ class WTPOperator:
 
     async def what_on_program(self) -> dict[str, Any]:
         """Fixed command: What is on Program?"""
-        if not self.obs:
+        if not self.obs or not self.obs.connected:
             return {"error": "OBS not connected"}
 
-        if self.dry_run:
-            return {"program_scene": "MARCUS_INTRO_LIVEDESK", "preview_scene": "STANDBY_HOLDING", "studio_mode": True, "dry_run": True}
-
         program = await self.obs.get_program_scene()
-        preview = await self.obs.get_preview_scene()
         studio_mode = await self.obs.get_studio_mode()
+        preview = await self.obs.get_preview_scene() if studio_mode else None
 
         return {
             "program_scene": program,

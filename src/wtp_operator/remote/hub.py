@@ -225,7 +225,11 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
             }
             for command in store.recent_commands()
         ]
-        return {"devices": devices, "commands": commands, "demo": app.state.demo}
+        return {
+            "devices": devices,
+            "commands": commands,
+            "demo": any(device["demo"] for device in devices),
+        }
 
     @app.post("/api/commands", dependencies=[Depends(require_phone)])
     def send_command(body: CommandBody) -> dict:
@@ -263,6 +267,9 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
             raise HTTPException(status_code=401, detail="Pairing code is invalid or expired")
         token = new_token()
         device = store.add_device(pairing["name"], pairing["target"], hash_token(token))
+        for existing in store.list_devices():
+            if existing["demo"]:
+                store.remove_device(existing["id"])
         return JSONResponse(
             {
                 "device_id": device["id"],
@@ -315,7 +322,8 @@ def _age_seconds(stamp: str | None) -> float | None:
 
 
 def _seed_demo_device(store: Store) -> None:
-    if store.demo_device() is None:
+    """Stand-in computer for a desk nobody has paired yet."""
+    if not store.list_devices():
         store.add_device(
             "Studio PC (demo)", "windows", hash_token(new_token()), demo=True
         )

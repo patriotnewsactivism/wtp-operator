@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import sys
+import os
 import tkinter as tk
 from tkinter import ttk, scrolledtext, messagebox
 from datetime import datetime
@@ -17,6 +19,7 @@ from loguru import logger
 from wtp_operator.core.config import load_config, get_settings
 from wtp_operator.core.operator import WTPOperator
 from wtp_operator.core.models import ActionStatus
+from wtp_operator.windows_voice import listen_once
 
 
 class AsyncTkinter:
@@ -64,7 +67,8 @@ class WTPGUI:
 
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("WTP Operator")
+        mic = os.environ.get("WTP_OPERATOR_MIC", "").strip()
+        self.root.title("WTP Operator - Voice Rehearsal" if mic and get_settings().app.demo_mode else "WTP Operator")
         self.root.geometry("900x700")
         self.root.minsize(800, 600)
 
@@ -98,6 +102,8 @@ class WTPGUI:
         self.last_result = "—"
         self.can_undo_flag = False
         self.is_processing = False
+        self.voice_busy = False
+        self.voice_results = queue.Queue()
 
         # Setup UI
         self._setup_styles()
@@ -241,7 +247,11 @@ class WTPGUI:
         self.ptt_indicator.pack(side=tk.LEFT, padx=(0, 8))
         self._draw_mic_icon(False)
 
-        ttk.Label(ptt_frame, text="Push-to-Talk: Ctrl+Shift+Space (disabled in demo)", foreground=self.colors["muted"]).pack(side=tk.LEFT)
+        self.voice_btn = ttk.Button(ptt_frame, text="Listen", command=self._on_push_to_talk)
+        self.voice_btn.pack(side=tk.LEFT, padx=(0, 8))
+        if sys.platform != "win32":
+            self.voice_btn.config(state=tk.DISABLED)
+        ttk.Label(ptt_frame, text="Ctrl+Shift+Space: listen for one cue", foreground=self.colors["muted"]).pack(side=tk.LEFT)
 
     def _make_card(self, parent, title, initial_value):
         """Create a status card."""
@@ -274,7 +284,6 @@ class WTPGUI:
     def _bind_keys(self):
         """Bind keyboard shortcuts."""
         self.root.bind("<Control-Shift-space>", self._on_push_to_talk)
-        self.root.bind("<KeyRelease-Control-Shift-space>", self._on_push_to_talk_release)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _init_operator(self):
@@ -436,19 +445,48 @@ class WTPGUI:
         self.log_text.delete(1.0, tk.END)
         self.log_text.config(state=tk.DISABLED)
 
-    def _on_push_to_talk(self, event):
-        """Push-to-talk pressed."""
-        # In demo mode, PTT is disabled
+    def _on_push_to_talk(self, event=None):
+        """Start one bounded listening session, without sending an action."""
+        if sys.platform != "win32" or self.voice_busy or self.is_processing or not self.operator_ready:
+            return "break"
+        self.voice_busy = True
+        self.voice_btn.config(state=tk.DISABLED)
         self._draw_mic_icon(True)
-        self._log("Push-to-talk: Listening... (not implemented in demo)", "warning")
+        mic = os.environ.get("WTP_OPERATOR_MIC", "").strip() or "Windows default mic"
+        self._log(f"Listening for one studio cue on {mic}...", "info")
 
-    def _on_push_to_talk_release(self, event):
-        """Push-to-talk released."""
-        self._draw_mic_icon(False)
-        self._log("Push-to-talk: Processing... (not implemented in demo)", "warning")
+        def worker():
+            try:
+                self.voice_results.put((listen_once(), None))
+            except (RuntimeError, OSError) as exc:
+                self.voice_results.put(("", str(exc)))
+            except Exception:
+                self.voice_results.put(("", "The local microphone check timed out."))
+
+        threading.Thread(target=worker, daemon=True).start()
+        return "break"
 
     def _update_loop(self):
         """Periodic UI updates."""
+        try:
+            cue, error = self.voice_results.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            self.voice_busy = False
+            self.voice_btn.config(state=tk.NORMAL)
+            self._draw_mic_icon(False)
+            if error:
+                self._log(error, "warning")
+            elif cue:
+                if self.cmd_entry.get().strip():
+                    self._log(f"Heard: {cue}. Your typed command was left unchanged.", "info")
+                else:
+                    self.cmd_entry.insert(0, cue)
+                    self.cmd_entry.focus()
+                    self._log(f"Heard: {cue}. Press Enter to run.", "success")
+            else:
+                self._log("No clear cue heard. Try again.", "warning")
         if self.operator_ready and self.operator:
             # Check for external preview changes
             if hasattr(self.operator.obs, '_preview_changed_externally') and self.operator.obs._preview_changed_externally:

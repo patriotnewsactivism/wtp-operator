@@ -2,6 +2,7 @@ LICENSE
 README.md
 pyproject.toml
 src/wtp_operator/__init__.py
+src/wtp_operator/approval.py
 src/wtp_operator/cli.py
 src/wtp_operator/demo.py
 src/wtp_operator/gui.py
@@ -20,10 +21,13 @@ src/wtp_operator/core/audit.py
 src/wtp_operator/core/config.py
 src/wtp_operator/core/models.py
 src/wtp_operator/core/operator.py
+src/wtp_operator/doctor/__init__.py
 src/wtp_operator/obs/__init__.py
 src/wtp_operator/obs/adapter.py
 src/wtp_operator/planner/__init__.py
+src/wtp_operator/platforms/__init__.py
 src/wtp_operator/tests/__init__.py
 src/wtp_operator/tests/test_core.py
 src/wtp_operator/uia/__init__.py
 src/wtp_operator/uia/adapter.py
+src/wtp_operator/verification/__init__.py

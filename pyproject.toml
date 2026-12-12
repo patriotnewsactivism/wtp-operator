@@ -89,6 +89,12 @@ check_untyped_defs = true
 no_implicit_optional = true
 strict = false
 
+[tool.vercel]
+# Vercel's FastAPI preset cannot auto-detect the app inside the src/ package, so
+# name it explicitly. app.py puts src/ on sys.path before importing the hub, which
+# the module-path form ("src.wtp_operator.remote.hub:app") would not do.
+entrypoint = "app:app"
+
 [build-system]
 requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"

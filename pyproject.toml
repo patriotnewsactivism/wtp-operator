@@ -47,7 +47,7 @@ dev = [
     "pytest-mock>=3.14.0",
 ]
 voice = [
-    "whisper-cpp-python>=1.0.0",
+    "whisper-cpp-python>=0.2.0",
     "sounddevice>=0.4.6",
     "numpy>=1.26.0",
 ]

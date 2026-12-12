@@ -264,9 +264,11 @@ def install_integrations(app, store, live):
         socket = sessions.pop(device_id, None)
         agent = live.agents.get(device_id) if live else None
         if socket and agent and agent.controller and agent.controller.socket is socket:
-            await agent.send({"type": "stop", "session": agent.controller.session})
-            agent.controller = None
-            await socket.close(reason="Control was released")
+            try:
+                await agent.send({"type": "stop", "session": agent.controller.session})
+            finally:
+                agent.controller = None
+                await socket.close(reason="Control was released")
         return {"status": "released"}
 
     async def expire_idle():

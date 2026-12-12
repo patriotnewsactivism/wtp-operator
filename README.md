@@ -295,6 +295,23 @@ Windows agent. The production Compose file binds the hub to localhost and
 stores pairing and activity in a dedicated volume. Use one hub process for
 live sessions. Screen frames and literal input remain transient.
 
+### Computer-use comparison
+
+Run the browser fixture with
+`python -m wtp_operator.benchmarks.computer_use --iterations 3`.
+The benchmark checks the resulting field value, submitted form, and dialog.
+Each run reports verified completion, elapsed time, actions, approvals, and
+token use. In WTP, for example, use
+`fill "Headline:" with "Studio rehearsal" then click "Save" and verify "Saved"`.
+
+With `ANTHROPIC_API_KEY` set, add `--claude-model <model-id>` to run the same
+cases through Claude Computer Use. Each case starts in a fresh browser context.
+Claude receives screenshots of the synthetic fixture. The fixture comparison
+requires WTP to complete every run Claude completes and either verify an
+additional run or have a median duration more than 10% lower on shared
+successes. Windows app and studio workflows need their own state checks before
+making a broader performance claim.
+
 ### Standard agent and launch actions
 
 `wtp-remote` is a small web desk you open on your phone. Each computer runs

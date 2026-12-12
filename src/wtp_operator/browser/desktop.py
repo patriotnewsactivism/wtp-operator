@@ -7,9 +7,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
-from playwright.async_api import async_playwright
-
-
 NEWS_CUE = "open chrome search for we the people news open the site and scroll down to the latest story"
 NEWS_REQUEST = re.compile(
     r"(?:please )?(?:open|launch|start) (?:google )?chrome (?:and )?"
@@ -78,6 +75,8 @@ class ChromeOperator:
             raise ValueError("Try: Open Chrome, search for We The People News, open the site, and scroll down to the latest story.")
 
         if self.context is None or not self.context.pages:
+            from playwright.async_api import async_playwright
+
             await self.close()
             self.playwright = await async_playwright().start()
             try:

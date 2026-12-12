@@ -40,6 +40,7 @@ LAUNCHED_WINDOWS = {"notepad": "Notepad", "calculator": "Calculator", "editor.re
 class Step:
     kind: str
     value: str = ""
+    expected: str = ""
 
 
 def plan_steps(command: str) -> list[Step]:
@@ -57,6 +58,10 @@ def plan_steps(command: str) -> list[Step]:
 def _parse_step(part: str) -> Step:
     normalized = part.lower().removeprefix("please ").rstrip(".?")
     part = part[7:] if part.lower().startswith("please ") else part
+    if field := re.fullmatch(r'fill (?:field )?"([^"]+)" with "([^"]*)"', part, re.I):
+        return Step("fill field", field[1], field[2])
+    if button := re.fullmatch(r'click (?:button )?"([^"]+)" and verify "([^"]+)"', part, re.I):
+        return Step("click and verify", button[1], button[2])
     if normalized in OBS_CUES:
         return Step("obs", OBS_CUES[normalized].value)
     if normalized.startswith("preview scene ") and part[14:].strip('" '):
@@ -193,6 +198,27 @@ class DesktopCommands:
             if not await self.browser.navigate(value):
                 raise RuntimeError("The browser could not verify that the page loaded.")
             return "Browser verified that the page loaded."
+        if kind in ("fill field", "click and verify"):
+            if not self.browser or not self.browser.page:
+                raise RuntimeError("Navigate to a page first.")
+            page = self.browser.page
+            location = page.url
+            if kind == "click and verify":
+                if not await approve(f"Click “{value}” on {urlsplit(location).hostname}?"):
+                    raise RuntimeError("Command stopped at the approval prompt.")
+                if page.url != location:
+                    raise RuntimeError("The browser page changed during approval.")
+            self.desktop.require_ready()
+            try:
+                if kind == "fill field":
+                    await self.browser.fill_labeled_field(value, step.expected)
+                    return f"Verified the new value for “{value}”."
+                await self.browser.click_and_verify(value, step.expected)
+            except RuntimeError:
+                raise
+            except Exception as exc:
+                raise RuntimeError("The browser could not verify the requested change.") from exc
+            return f"Verified “{step.expected}” appeared."
         if kind == "newsroom":
             if not await approve("Open the WTP News website and find the latest story?"):
                 raise RuntimeError("Command stopped at the approval prompt.")

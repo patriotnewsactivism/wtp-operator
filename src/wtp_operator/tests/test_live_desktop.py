@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from wtp_operator.benchmarks.computer_use import compare
 from wtp_operator.desktop_control import DesktopCommands, Step, plan_steps
 from wtp_operator.remote.hub import create_app
 
@@ -63,6 +64,9 @@ def test_plan_validates_all_steps_and_preserves_quoted_dictation():
     ]
     with pytest.raises(ValueError):
         plan_steps("open Notepad then unknown")
+    assert plan_steps('fill "Headline" with "Fixture" then click "Save" and verify "Saved"') == [
+        Step("fill field", "Headline", "Fixture"), Step("click and verify", "Save", "Saved"),
+    ]
 
 
 class FakeDesktop:
@@ -120,3 +124,13 @@ async def test_cancel_during_approval_prevents_later_input():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert desktop.actions == []
+
+
+def test_comparison_requires_verified_success_and_working_reference():
+    fast = {"verified": True, "seconds": 0.8, "error": None}
+    slow = {"verified": True, "seconds": 1.0, "error": None}
+    miss = {"verified": False, "seconds": 0.1, "error": None}
+    unavailable = miss | {"error": "Claude API returned HTTP 401"}
+    assert compare([(fast, slow)])["fixture_gate_passed"]
+    assert not compare([(fast, slow), (miss, slow)])["fixture_gate_passed"]
+    assert not compare([(fast, unavailable)])["comparison_valid"]

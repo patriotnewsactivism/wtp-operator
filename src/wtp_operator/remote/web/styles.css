@@ -454,7 +454,29 @@ input.pin { font-family: var(--mono); letter-spacing: 0.25em; }
   * { animation: none !important; transition: none !important; }
 }
 .desktop-open { margin-bottom: 12px; }
-.desktop-panel, .desktop-command, .desktop-command form { display: grid; gap: 12px; }
+.desktop-panel, .desktop-command, .desktop-command form, [data-dictate] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.desktop-panel summary, .beta-panel summary { cursor: pointer; font-weight: 600; }
+.desktop-panel details[open] > *, .beta-panel[open] > * { margin-top: 12px; }
+.desktop-panel details[hidden], .btn[hidden] { display: none; }
+.desktop-panel [data-status] { margin: 0; color: var(--muted); font-size: 14px; }
+.desktop-panel [data-display] { width: auto; }
+.desktop-panel [data-dictate], .beta-panel label { display: grid; gap: 8px; }
+.desktop-command [data-result] { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+.desktop-command [data-result]:empty { display: none; }
+.desktop-command [data-result]:not(:empty), .desktop-approval {
+  border-left: 3px solid var(--accent);
+  background: var(--surface-2);
+  padding: 12px;
+}
+.desktop-command [data-result].error { border-color: var(--bad); }
+.beta-panel { border-top: 1px solid var(--border); padding-top: 10px; }
+.beta-panel input { margin-top: 6px; }
+.beta-panel [data-note-status] { font-size: 13px; color: var(--muted); }
+.desktop-command [data-send] { flex: 1; }
 .desktop-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .desktop-panel canvas {
   display: block;
@@ -466,7 +488,7 @@ input.pin { font-family: var(--mono); letter-spacing: 0.25em; }
   touch-action: none;
 }
 .desktop-panel canvas[hidden], .desktop-toolbar[hidden], .desktop-approval[hidden] { display: none; }
-.desktop-command textarea {
+.desktop-command textarea, .desktop-panel textarea {
   width: 100%;
   resize: vertical;
   font: inherit;

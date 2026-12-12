@@ -9,7 +9,9 @@ window.openDesktop = (view, deviceId, back) => {
       </div>
       <p role="status" data-status>Connecting to Windows…</p>
       <canvas data-screen tabindex="0" aria-label="Windows desktop. Focus to send keyboard input." hidden></canvas>
-      <div class="desktop-toolbar" data-controls hidden>
+      <details data-controls hidden>
+        <summary>Mouse and keyboard</summary>
+        <div class="desktop-toolbar">
         <label>Touch <select data-touch>
           <option value="left">Click and drag</option>
           <option value="right">Right-click</option>
@@ -37,22 +39,26 @@ window.openDesktop = (view, deviceId, back) => {
           <option value="ArrowRight">Right arrow</option>
           <option value="Delete">Delete</option>
         </select>
-      </div>
+        </div>
+        <form data-dictate>
+          <label for="literal">Click a text field on the laptop first</label>
+          <textarea id="literal" maxlength="2000" rows="2" placeholder="Text to insert, word for word" required></textarea>
+          <button class="btn" type="submit" data-insert disabled>Insert text only</button>
+        </form>
+      </details>
     </section>
     <section class="card desktop-command">
       <form data-form>
-        <label>Mode <select data-mode>
-          <option value="command">Run a command</option>
-          <option value="text">Type into Windows</option>
-        </select></label>
-        <label for="desktop-text">Type or use your keyboard’s microphone</label>
+        <label for="desktop-text">What should the laptop do?</label>
         <textarea id="desktop-text" maxlength="2000" rows="2" required
-                  placeholder="Switch to Notepad then maximize it"></textarea>
+                  placeholder="Type or dictate a command"></textarea>
         <div class="desktop-toolbar">
           <button type="submit" class="btn primary" data-send disabled>Run command</button>
           <button type="button" class="btn" data-stop disabled>Stop</button>
+          <button type="button" class="btn" data-ram disabled>Free up RAM</button>
         </div>
       </form>
+      <output data-result aria-live="polite"></output>
       <div class="desktop-approval" data-approval hidden>
         <strong data-question></strong>
         <div class="desktop-toolbar">
@@ -60,7 +66,26 @@ window.openDesktop = (view, deviceId, back) => {
           <button type="button" class="btn" data-answer="no">Decline</button>
         </div>
       </div>
-      <output data-result aria-live="polite"></output>
+      <details class="beta-panel" open>
+        <summary>Beta testing</summary>
+        <label for="project">Registered project</label>
+        <input id="project" value="chatscream" maxlength="64" spellcheck="false" autocapitalize="off" />
+        <div class="desktop-toolbar">
+          <button type="button" class="btn" data-beta="beta test">Test live site</button>
+          <button type="button" class="btn" data-beta="report on">Report</button>
+          <button type="button" class="btn" data-beta="fix">Fix and retest</button>
+          <button type="button" class="btn" data-beta="retest">Test checkout</button>
+        </div>
+        <form data-notes>
+          <label for="issue">Flag a problem while testing</label>
+          <textarea id="issue" maxlength="2000" rows="2" required
+                    placeholder="Where it happened, what you saw, what you expected"></textarea>
+          <div class="desktop-toolbar">
+            <button type="submit" class="btn" disabled>Save note</button>
+            <output data-note-status aria-live="polite"></output>
+          </div>
+        </form>
+      </details>
     </section>`;
 
   const pick = (selector) => view.querySelector(selector);
@@ -71,8 +96,12 @@ window.openDesktop = (view, deviceId, back) => {
   const controls = pick("[data-controls]");
   const shortcut = pick("[data-shortcut]");
   const reconnect = pick("[data-connect]");
-  const mode = pick("[data-mode]");
-  const input = pick("textarea");
+  const input = pick("#desktop-text");
+  const literal = pick("#literal");
+  const issue = pick("#issue");
+  const noteStatus = pick("[data-note-status]");
+  const project = pick("#project");
+  const actions = [...view.querySelectorAll("[data-beta], [data-ram], [data-insert]")];
   const submit = pick("[data-send]");
   const stop = pick("[data-stop]");
   const status = pick("[data-status]");
@@ -97,8 +126,10 @@ window.openDesktop = (view, deviceId, back) => {
 
   function updateControls() {
     submit.disabled = !ready || running;
+    for (const button of actions) button.disabled = !ready || running;
+    pick("[data-notes] button").disabled = !ready || issue.readOnly;
     stop.disabled = !running;
-    controls.querySelectorAll("button").forEach((button) => { button.disabled = running; });
+    controls.querySelectorAll("button").forEach((button) => { button.disabled = !ready || running; });
     shortcut.disabled = running;
   }
 
@@ -165,13 +196,25 @@ window.openDesktop = (view, deviceId, back) => {
       const event = JSON.parse(data);
       if (event.type === "desktop") {
         handleStatus(event);
+      } else if (event.type === "note_saved" || event.type === "note_error") {
+        if (event.type === "note_saved") issue.value = "";
+        issue.readOnly = false;
+        noteStatus.textContent = event.message;
+        updateControls();
       } else if (event.type === "approval") {
         pendingApproval = event.id;
         pick("[data-question]").textContent = event.message;
         approval.hidden = false;
+        approval.scrollIntoView({ block: "nearest" });
       } else {
         result.textContent = event.message;
+        result.classList.toggle("error", event.type === "error");
         if (event.type === "result" || event.type === "error") {
+          if (event.type === "result") {
+            if (input.readOnly) input.value = "";
+            if (literal.readOnly) literal.value = "";
+          }
+          input.readOnly = literal.readOnly = false;
           approval.hidden = true;
           pendingApproval = null;
           running = false;
@@ -181,6 +224,9 @@ window.openDesktop = (view, deviceId, back) => {
     };
     socket.onclose = (event) => {
       ready = running = false;
+      if (input.readOnly || literal.readOnly) result.textContent = "Disconnected before the result arrived. Check the laptop before retrying.";
+      if (issue.readOnly) noteStatus.textContent = "Save unconfirmed. Check the report.";
+      input.readOnly = literal.readOnly = issue.readOnly = false;
       approval.hidden = controls.hidden = true;
       pendingApproval = null;
       display.disabled = true;
@@ -300,19 +346,52 @@ window.openDesktop = (view, deviceId, back) => {
     updateControls();
     send({ type: "display", display: Number(display.value) });
   });
-  mode.addEventListener("change", () => {
-    submit.textContent = mode.value === "text" ? "Type into Windows" : "Run command";
-    input.placeholder = mode.value === "text" ? "Text for the focused Windows app" :
-      "Switch to Notepad then maximize it";
-  });
+  function run(text, field) {
+    if (!ready || running || !text.trim()) return;
+    resetInput();
+    const type = field === literal ? "text" : "command";
+    if (!send({ type, text })) {
+      result.textContent = "Connection lost. Reconnect to run your command.";
+      return;
+    }
+    if (field) field.readOnly = true;
+    running = true;
+    result.classList.remove("error");
+    result.textContent = type === "command" ? "Waiting for the laptop…" : "Sending keystrokes…";
+    result.scrollIntoView({ block: "nearest" });
+    updateControls();
+  }
+
+  function projectName() {
+    const name = project.value.trim().toLowerCase();
+    if (/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)) return name;
+    project.focus();
+    result.textContent = "Enter a registered project name, for example chatscream.";
+    return "";
+  }
+
   pick("[data-form]").addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!ready || running || !input.value.trim()) return;
-    resetInput();
-    if (send({ type: mode.value, text: input.value })) {
-      running = mode.value === "command";
-      result.textContent = running ? "Preparing command…" : "Sending text…";
-      input.value = "";
+    run(input.value, input);
+  });
+  pick("[data-dictate]").addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(literal.value, literal);
+  });
+  pick("[data-ram]").addEventListener("click", () => run("free up RAM"));
+  for (const button of view.querySelectorAll("[data-beta]")) {
+    button.addEventListener("click", () => {
+      const name = projectName();
+      if (name) run(button.dataset.beta + " " + name);
+    });
+  }
+  pick("[data-notes]").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = projectName();
+    if (!name || !issue.value.trim() || !ready || issue.readOnly) return;
+    if (send({ type: "note", project: name, text: issue.value })) {
+      issue.readOnly = true;
+      noteStatus.textContent = "Saving…";
       updateControls();
     }
   });
@@ -327,6 +406,7 @@ window.openDesktop = (view, deviceId, back) => {
   stop.addEventListener("click", () => send({ type: "cancel" }));
   reconnect.addEventListener("click", connect);
   pick("[data-back]").addEventListener("click", () => { close(); back(); });
+  updateControls();
   connect();
   return close;
 };

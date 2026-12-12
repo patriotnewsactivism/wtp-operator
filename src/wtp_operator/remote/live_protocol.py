@@ -59,12 +59,18 @@ class Approval(Message):
     approved: bool
 
 
+class Note(Message):
+    type: Literal["note"]
+    project: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class Reset(Message):
     type: Literal["release", "cancel"]
 
 
 INPUT = TypeAdapter(Annotated[
-    Move | Button | Scroll | Key | Display | Text | Approval | Reset,
+    Move | Button | Scroll | Key | Display | Text | Approval | Reset | Note,
     Field(discriminator="type"),
 ])
 
@@ -77,7 +83,7 @@ class Status(Message):
 
 
 class Event(Message):
-    type: Literal["progress", "result", "error", "approval"]
+    type: Literal["progress", "result", "error", "approval", "note_saved", "note_error"]
     message: str = Field(max_length=2000)
     id: str = Field(default="", max_length=36)
 

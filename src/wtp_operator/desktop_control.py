@@ -14,7 +14,7 @@ from wtp_operator.obs.adapter import OBSAdapter
 from wtp_operator.windows_desktop import APPS, WindowNotFound, WindowsDesktop
 
 EXAMPLES = (
-    "Try “open Notepad”, “switch to Notepad then maximize it”, "
+    "I couldn't match that command. Try “free up RAM”, “open Notepad”, "
     "“open WordPress drafts”, “navigate to https://example.com”, or “OBS status”."
 )
 OBS_CUES = {
@@ -45,6 +45,8 @@ class Step:
 
 def plan_steps(command: str) -> list[Step]:
     """Resolve the whole request before doing anything on the desktop."""
+    if command.strip().lower().startswith("note ") and len(command) <= 2000:
+        return [_parse_step(command.strip())]
     if not 1 <= len(command.strip()) <= 2000 or command.count('"') % 2:
         raise ValueError("Enter a command of up to 2,000 characters with balanced double quotes.")
     if _newsroom_command(command):
@@ -58,6 +60,29 @@ def plan_steps(command: str) -> list[Step]:
 def _parse_step(part: str) -> Step:
     normalized = part.lower().removeprefix("please ").rstrip(".?")
     part = part[7:] if part.lower().startswith("please ") else part
+    beta = re.fullmatch(
+        r"(beta test|test|retest|fix|repair|show report for|report on) ([a-z0-9][a-z0-9_-]{0,63})(?:\.live)?",
+        normalized,
+    )
+    if beta:
+        actions = {
+            "beta test": "live", "test": "live", "retest": "local", "fix": "repair",
+            "repair": "repair", "show report for": "report", "report on": "report",
+        }
+        return Step("beta", beta[2], actions[beta[1]])
+    if note := re.fullmatch(r"note (?:for )?([a-z0-9][a-z0-9_-]{0,63})[ :]+(.+)", part, re.I | re.S):
+        return Step("note", note[1].lower(), note[2])
+    if re.fullmatch(r"(?:check|show|report)(?: my)? (?:ram|memory)(?: usage)?", normalized):
+        return Step("memory status")
+    if re.fullmatch(
+        r"(?:free|clean|clear)(?: up)?(?: some| my)? (?:ram|memory)"
+        r"(?: by closing (?:any |all )?(?:unused |idle |inactive )?"
+        r"(?:apps|programs|processes)(?: and (?:apps|programs|processes))?"
+        r"(?: not (?:being used|used|in use))?)?"
+        r"|close (?:any |all )?(?:unused|idle|inactive) (?:apps|programs|processes)",
+        normalized,
+    ):
+        return Step("review RAM")
     if field := re.fullmatch(r'fill (?:field )?"([^"]+)" with "([^"]*)"', part, re.I):
         return Step("fill field", field[1], field[2])
     if button := re.fullmatch(r'click (?:button )?"([^"]+)" and verify "([^"]+)"', part, re.I):
@@ -125,7 +150,7 @@ class DesktopCommands:
                     step = Step(step.kind, previous.value)
             self.desktop.require_ready()
             await progress(f"Step {index} of {len(steps)} · {step.kind.capitalize()}")
-            result = await self._step(step, approve, restore_focus)
+            result = await self._step(step, progress, approve, restore_focus)
             await progress(result)
             previous = step
         return result
@@ -140,8 +165,20 @@ class DesktopCommands:
                 await asyncio.sleep(0.125)
         raise RuntimeError("The requested window is unavailable.")
 
-    async def _step(self, step: Step, approve, restore_focus) -> str:
+    async def _step(self, step: Step, progress, approve, restore_focus) -> str:
         kind, value = step.kind, step.value
+        if kind in ("beta", "note"):
+            from wtp_operator import beta
+
+            if kind == "note":
+                return beta.add_note(value, step.expected)
+            return await beta.run(value, step.expected, progress, approve)
+        if kind in ("memory status", "review RAM"):
+            from wtp_operator import memory_cleanup
+
+            if kind == "memory status":
+                return memory_cleanup.describe(memory_cleanup.available())
+            return await memory_cleanup.cleanup(self.desktop, progress, approve)
         if kind in ("launch", "draft"):
             request = DesktopAction(
                 target="windows", action="news.draft.open" if kind == "draft" else value,

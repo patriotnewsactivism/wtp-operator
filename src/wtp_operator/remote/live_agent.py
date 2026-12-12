@@ -14,7 +14,7 @@ from websockets.legacy.client import connect
 
 from wtp_operator.desktop_control import DesktopCommands
 from wtp_operator.remote.live_protocol import (
-    INPUT, MAX_CONTROL, VERSION, Approval, Button, Display, Key, Move, Reset, Scroll, Text,
+    INPUT, MAX_CONTROL, VERSION, Approval, Button, Display, Key, Move, Note, Reset, Scroll, Text,
 )
 from wtp_operator.windows_desktop import WindowsDesktop
 
@@ -109,7 +109,16 @@ class LiveSession:
     async def input(self, event) -> None:
         running = bool(self.command and not self.command.done())
         try:
-            if isinstance(event, Reset):
+            if isinstance(event, Note):
+                from wtp_operator.beta import add_note
+
+                try:
+                    saved = add_note(event.project, event.text)
+                except (OSError, ValueError) as exc:
+                    await self.emit("note_error", str(exc))
+                else:
+                    await self.emit("note_saved", saved)
+            elif isinstance(event, Reset):
                 if event.type == "cancel":
                     self.stop_command()
                 self.release()
@@ -121,6 +130,7 @@ class LiveSession:
                 self.display = event.display
             elif isinstance(event, Text) and event.type == "command":
                 if running:
+                    await self.emit("progress", "A command is running. Press Stop to cancel it.")
                     return
                 self.desktop.require_ready()
                 self.release()
@@ -129,7 +139,7 @@ class LiveSession:
                 if isinstance(event, Text):
                     self.release()
                     self.desktop.type_text(event.text)
-                    await self.emit("result", "Text sent to the active app.")
+                    await self.emit("result", "Sent keystrokes to the focused field. Use Run command for tasks.")
                 elif isinstance(event, Key):
                     self.desktop.key(event)
                 elif (

@@ -1,0 +1,122 @@
+"""Regression coverage for the desktop relay and shared command runner."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from wtp_operator.desktop_control import DesktopCommands, Step, plan_steps
+from wtp_operator.remote.hub import create_app
+
+
+def test_desktop_is_paired_same_origin_and_single_controller(tmp_path):
+    origin = {"origin": "https://testserver"}
+    with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as client:
+        assert client.post("/api/setup", json={"pin": "900123"}).is_success
+        code = client.post("/api/pairings", json={"name": "Studio PC", "target": "windows"}).json()["code"]
+        pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC"}).json()
+        device_id = pairing["device_id"]
+        agent_headers = {"authorization": f"Bearer {pairing['token']}"}
+        live = f"wss://testserver/api/live/{device_id}"
+
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(live, headers={"origin": "https://another.example"}):
+                pytest.fail("Cross-origin controller accepted")
+
+        with client.websocket_connect("wss://testserver/api/live/agent?v=1", headers=agent_headers) as agent:
+            overview = client.get("/api/overview").json()
+            assert overview["devices"][0]["desktop"]
+            with client.websocket_connect(live, headers=origin) as phone:
+                request = agent.receive_json()
+                session = request["session"]
+                assert request["type"] == "start"
+                with client.websocket_connect(live, headers=origin) as duplicate:
+                    assert duplicate.receive()["code"] == 1013
+                agent.send_json({
+                    "type": "desktop", "status": "ready", "display": 0, "displays": 1,
+                    "session": session,
+                })
+                assert phone.receive_json()["status"] == "ready"
+                frame = b"\xff\xd8test"
+                agent.send_bytes(b"0" * 32 + frame)
+                agent.send_bytes(session.encode() + frame)
+                assert phone.receive_bytes() == frame
+                phone.send_json({"type": "text", "text": "private dictation"})
+                assert agent.receive_json() == {"type": "text", "text": "private dictation", "session": session}
+                assert client.get("/api/overview").json()["commands"] == []
+            assert agent.receive_json() == {"type": "stop", "session": session}
+            with client.websocket_connect(live, headers=origin) as phone:
+                assert agent.receive_json()["type"] == "start"
+                assert client.delete(f"/api/devices/{device_id}").is_success
+                assert phone.receive()["code"] == 1008
+
+    with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as client:
+        assert client.post("/api/login", json={"pin": "900123"}).is_success
+        assert client.get("/api/overview").json()["devices"] == []
+
+
+def test_plan_validates_all_steps_and_preserves_quoted_dictation():
+    assert plan_steps('switch to Notepad then type "Now then, hello"') == [
+        Step("switch to", "Notepad"), Step("text", "Now then, hello"),
+    ]
+    with pytest.raises(ValueError):
+        plan_steps("open Notepad then unknown")
+
+
+class FakeDesktop:
+    def __init__(self):
+        self.actions = []
+
+    def require_ready(self):
+        pass
+
+    def foreground(self):
+        return 1
+
+    def title(self, window):
+        return "Test app"
+
+    def type_text(self, text):
+        self.actions.append(text)
+
+    def open_app(self, name):
+        self.actions.append(name)
+
+
+async def test_execute_stops_at_declined_approval():
+    desktop = FakeDesktop()
+    runner = DesktopCommands(desktop)
+    progress = []
+
+    async def report(message):
+        progress.append(message)
+
+    async def decline(question):
+        return False
+
+    with pytest.raises(RuntimeError, match="approval"):
+        await runner.run("open Calculator then type hello then open Notepad", report, decline)
+    assert desktop.actions == ["calculator"]
+    assert progress[-1].startswith("Step 2 of 3")
+
+
+async def test_cancel_during_approval_prevents_later_input():
+    desktop = FakeDesktop()
+    runner = DesktopCommands(desktop)
+    waiting = asyncio.Event()
+
+    async def report(message):
+        pass
+
+    async def approve(question):
+        waiting.set()
+        await asyncio.Future()
+
+    task = asyncio.create_task(runner.run("type hello then open Notepad", report, approve))
+    await waiting.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert desktop.actions == []

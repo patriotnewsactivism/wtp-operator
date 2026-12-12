@@ -173,6 +173,8 @@ if (-not (Test-Path $VenvPython)) {
 & $VenvPython -m pip install --upgrade pip | Out-Null
 & $VenvPython -m pip install $AppDir
 if ($LASTEXITCODE -ne 0) { throw "Installing the agent failed (see the pip output above)." }
+& $VenvPython -m playwright install chromium
+if ($LASTEXITCODE -ne 0) { Write-Warn "Browser navigation needs Chromium. Retry with '$VenvPython -m playwright install chromium'." }
 Write-Ok "Agent installed in $VenvDir"
 
 Write-Step "Registering the logon task '$TaskName'"

@@ -453,3 +453,28 @@ input.pin { font-family: var(--mono); letter-spacing: 0.25em; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+.desktop-open { margin-bottom: 12px; }
+.desktop-panel, .desktop-command, .desktop-command form { display: grid; gap: 12px; }
+.desktop-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.desktop-panel canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #050609;
+  border-radius: 8px;
+  cursor: crosshair;
+  touch-action: none;
+}
+.desktop-panel canvas[hidden], .desktop-toolbar[hidden], .desktop-approval[hidden] { display: none; }
+.desktop-command textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+  background: #141820;
+  border: 1px solid #394351;
+  border-radius: 8px;
+  padding: 10px;
+}
+.desktop-toolbar button[aria-pressed="true"] { outline: 2px solid currentColor; }
+.desktop-approval { display: grid; gap: 8px; }

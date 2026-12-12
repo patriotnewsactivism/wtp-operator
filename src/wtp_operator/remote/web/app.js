@@ -15,6 +15,7 @@
     drafts: {},
     modalOpen: false,
     pollTimer: null,
+    closeDesktop: null,
   };
 
   const TARGET_OPTIONS = [
@@ -251,6 +252,8 @@
             <span class="dot"></span>${device.online ? "Online" : "Offline"}
           </span>
         </div>
+        ${device.desktop ? `<button class="btn primary block desktop-open" type="button"
+          data-act="desktop" data-device="${esc(device.id)}" data-name="${esc(device.name)}">Control desktop</button>` : ""}
         <div class="actions">${buttons}</div>
         ${draftRow}
         <div class="device-foot">
@@ -474,6 +477,17 @@
     const act = trigger.dataset.act;
     const deviceId = trigger.dataset.device;
 
+    if (act === "desktop") {
+      stopPolling();
+      state.screen = "desktop";
+      subtitle.textContent = trigger.dataset.name;
+      state.closeDesktop = window.openDesktop(view, deviceId, () => {
+        state.closeDesktop = null;
+        openDashboard();
+      });
+      return;
+    }
+
     if (act === "pair") {
       pairingSheet();
       return;
@@ -522,6 +536,8 @@
 
   logoutBtn.addEventListener("click", async () => {
     stopPolling();
+    state.closeDesktop?.();
+    state.closeDesktop = null;
     try {
       await api("/api/logout", { method: "POST" });
     } catch (_) {

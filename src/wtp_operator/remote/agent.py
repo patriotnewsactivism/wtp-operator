@@ -69,6 +69,10 @@ def serve(config: dict, once: bool, interval: float) -> int:
     headers = {"Authorization": f"Bearer {config['token']}"}
     target = config["target"]
     print(f"Remote agent for {config['name']} ({target}) -> {hub}")
+    if target == "windows" and sys.platform == "win32" and not once:
+        from wtp_operator.remote.live_agent import start
+
+        start(config)
     with httpx.Client(headers=headers, timeout=30) as client:
         while True:
             try:

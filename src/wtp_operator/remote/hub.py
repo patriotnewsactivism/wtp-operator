@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from wtp_operator.remote import actions as catalog
+from wtp_operator.remote.live import LiveRelay
 from wtp_operator.remote.security import (
     hash_pin,
     hash_token,
@@ -66,7 +67,9 @@ class ReportBody(BaseModel):
 
 
 # --- app factory --------------------------------------------------------
-def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> FastAPI:
+def create_app(
+    data_dir: Path | str | None = None, demo: bool | None = None, desktop: bool | None = None,
+) -> FastAPI:
     if data_dir is None:
         data_dir = DEFAULT_DATA_DIR
     if demo is None:
@@ -76,6 +79,12 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
         )
     store = Store(Path(data_dir) / "remote-desk.sqlite3")
     store.init()
+    if desktop is None:
+        desktop = os.environ.get("WTP_REMOTE_DESKTOP") == "1"
+    setup_owner = os.environ.get("WTP_REMOTE_SETUP_LOGIN")
+    if not store.get_setting("session_key"):
+        store.init_setting("session_key", secrets.token_hex(32))
+    signing_key = store.get_setting("session_key").encode("utf-8")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -101,11 +110,7 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
 
     # --- auth helpers ---------------------------------------------------
     def session_key() -> bytes:
-        key = store.get_setting("session_key")
-        if not key:
-            key = secrets.token_hex(32)
-            store.set_setting("session_key", key)
-        return key.encode("utf-8")
+        return signing_key
 
     def is_configured() -> bool:
         return store.get_setting("pin_hash") is not None
@@ -129,7 +134,7 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
         app.state.attempts[key] = recent
 
     def set_session(response: Response, request: Request) -> None:
-        payload = {"exp": int(time.time()) + SESSION_TTL}
+        payload = {"exp": int(time.time()) + SESSION_TTL, "id": secrets.token_hex(16)}
         secure = request.url.scheme == "https"
         response.set_cookie(
             COOKIE_NAME,
@@ -150,6 +155,8 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
             raise HTTPException(status_code=401, detail="Unknown device token")
         return device
 
+    live = LiveRelay(app, phone, agent_device, COOKIE_NAME) if desktop else None
+
     # --- phone pages ----------------------------------------------------
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
@@ -167,8 +174,11 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
     def setup(body: PinBody, request: Request, response: Response) -> dict:
         if is_configured():
             raise HTTPException(status_code=409, detail="This desk is already claimed")
+        if setup_owner and request.headers.get("tailscale-user-login") != setup_owner:
+            raise HTTPException(status_code=403, detail="Claim this desk from the owner's private connection")
         throttle(request)
-        store.set_setting("pin_hash", hash_pin(body.pin))
+        if not store.init_setting("pin_hash", hash_pin(body.pin)):
+            raise HTTPException(status_code=409, detail="This desk is already claimed")
         set_session(response, request)
         return {"ok": True}
 
@@ -184,7 +194,9 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
         return {"ok": True}
 
     @app.post("/api/logout")
-    def logout(response: Response) -> dict:
+    async def logout(request: Request, response: Response) -> dict:
+        if live:
+            await live.logout(request.cookies.get(COOKIE_NAME))
         response.delete_cookie(COOKIE_NAME, path="/")
         return {"ok": True}
 
@@ -205,6 +217,7 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
                     "target_label": catalog.TARGET_LABELS.get(device["target"], device["target"]),
                     "demo": bool(device["demo"]),
                     "online": online,
+                    "desktop": bool(live and live.available(device["id"])),
                     "last_seen": last,
                     "actions": catalog.actions_for(device["target"]),
                 }
@@ -252,10 +265,12 @@ def create_app(data_dir: Path | str | None = None, demo: bool | None = None) -> 
         return {"ok": True, "code": code, "expires_in": 900, "target": body.target}
 
     @app.delete("/api/devices/{device_id}", dependencies=[Depends(require_phone)])
-    def remove_device(device_id: str) -> dict:
+    async def remove_device(device_id: str) -> dict:
         if store.get_device(device_id) is None:
             raise HTTPException(status_code=404, detail="That computer is not paired")
         store.remove_device(device_id)
+        if live:
+            await live.remove(device_id)
         return {"ok": True}
 
     # --- computer (agent) API -------------------------------------------

@@ -260,6 +260,43 @@ pip uninstall wtp-operator
 
 ## Remote Desk (control your computers from your phone)
 
+### Windows desktop control
+
+Run `python -m wtp_operator.gui --desktop` on Windows for typed commands and
+push-to-talk. Review the transcript in the command box and press Enter. Select
+**Type into previous app** to send the text as dictation. The Windows recognizer
+needs the English (United States) speech language. Install Playwright Chromium
+with `python -m playwright install chromium` to enable verified web navigation.
+
+On a private Remote Desk, pair a Windows agent and select **Control desktop**.
+Tap or drag on the Windows display, switch displays from the menu, or focus the
+display to use a physical keyboard. On a phone, use the keyboard microphone in
+the command box. Choose **Type into Windows** to dictate into the focused app.
+
+Try `open Notepad`, `switch to Notepad then maximize it`,
+`navigate to https://example.com`, or `OBS status`. Use **Stop** to cancel an
+active command and take over with the live controls. OBS preview actions use the
+agent's local OBS configuration (`WTP_CONFIG_PATH` or `WTP_OBS_PASSWORD`). The
+computer must be awake and signed in. Elevated prompts and Windows sign-in
+require local interaction.
+
+### Private deployment
+
+For an always-on desk, set `WTP_REMOTE_SETUP_LOGIN` to the owner's Tailscale login.
+On a host with Tailscale HTTPS available, start the persistent hub and proxy:
+
+```sh
+docker compose -p wtp-remote-desk -f docker-compose.remote.yml up -d --build
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:18743
+```
+
+Open the private HTTPS address to claim the desk and pair the interactive
+Windows agent. The production Compose file binds the hub to localhost and
+stores pairing and activity in a dedicated volume. Use one hub process for
+live sessions. Screen frames and literal input remain transient.
+
+### Standard agent and launch actions
+
 `wtp-remote` is a small web desk you open on your phone. Each computer runs
 `wtp-remote-agent`, which polls the desk and carries out the action you tapped — through the
 same validated runner (`desktop_actions.run_action`) the local CLI already uses.

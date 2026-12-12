@@ -29,6 +29,8 @@ dependencies = [
     "python-dotenv>=1.0.1",
     "fastapi>=0.110.0",
     "uvicorn[standard]>=0.29.0",
+    "pillow>=10.4; sys_platform == 'win32'",
+    "playwright>=1.43.0; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -88,3 +90,6 @@ strict = false
 [build-system]
 requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.package-data]
+"wtp_operator.remote" = ["web/*"]

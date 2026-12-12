@@ -11,7 +11,9 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
-from wtp_operator.remote.live_protocol import INPUT, MAX_CONTROL, MAX_FRAME, OUTPUT, VERSION
+from wtp_operator.remote.live_protocol import (
+    AUDIO_TAG, INPUT, MAX_CONTROL, MAX_FRAME, OUTPUT, VERSION,
+)
 
 
 def secure_socket(socket: WebSocket) -> bool:
@@ -101,7 +103,9 @@ class LiveRelay:
                         continue
                     if (frame := raw.get("bytes")) is not None:
                         prefix = controller.session.encode()
-                        if 32 < len(frame) <= MAX_FRAME + 32 and frame.startswith(prefix + b"\xff\xd8"):
+                        picture = frame.startswith(prefix + b"\xff\xd8")
+                        sound = frame.startswith(prefix + AUDIO_TAG)
+                        if 32 < len(frame) <= MAX_FRAME + 32 and (picture or sound):
                             await asyncio.wait_for(controller.socket.send_bytes(frame[32:]), 2)
                     elif (payload := raw.get("text")) and len(payload) <= MAX_CONTROL:
                         message = json.loads(payload)

@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import json
 import re
+import struct
 import threading
 import uuid
 from urllib.parse import urlsplit, urlunsplit
@@ -13,8 +14,10 @@ from websockets.exceptions import WebSocketException
 from websockets.legacy.client import connect
 
 from wtp_operator.desktop_control import DesktopCommands
+from wtp_operator.remote.audio import SystemAudio
 from wtp_operator.remote.live_protocol import (
-    INPUT, MAX_CONTROL, VERSION, Approval, Button, Display, Key, Move, Note, Reset, Scroll, Text,
+    AUDIO_TAG, INPUT, MAX_CONTROL, VERSION, Approval, Button, Display, Key, Move, Note, Reset,
+    Scroll, Text,
 )
 from wtp_operator.windows_desktop import WindowsDesktop
 
@@ -29,7 +32,9 @@ class LiveSession:
         self.boxes = []
         self.approval: tuple[str, asyncio.Future] | None = None
         self.command: asyncio.Task | None = None
+        self.audio = SystemAudio(asyncio.get_running_loop())
         self.frames = asyncio.create_task(self.capture())
+        self.sound = asyncio.create_task(self.stream_audio())
 
     async def emit(self, kind: str, message: str, request_id: str = "") -> None:
         await self.socket.send(json.dumps({
@@ -69,6 +74,24 @@ class LiveSession:
             if frame:
                 await self.socket.send(self.id.encode() + frame)
             await asyncio.sleep(0.18)
+
+    async def stream_audio(self) -> None:
+        """Send the studio's own sound alongside the screen frames."""
+        try:
+            await asyncio.to_thread(self.audio.start)
+        except (RuntimeError, OSError) as exc:
+            await self.emit("progress", f"Studio audio is unavailable: {exc}")
+            return
+        try:
+            while True:
+                pcm = await self.audio.read()
+                await self.socket.send(
+                    self.id.encode() + AUDIO_TAG + struct.pack("<I", self.audio.rate) + pcm
+                )
+        except (OSError, RuntimeError, WebSocketException):
+            pass
+        finally:
+            await asyncio.to_thread(self.audio.stop)
 
     def release(self) -> None:
         with contextlib.suppress(RuntimeError):
@@ -156,8 +179,12 @@ class LiveSession:
         self.release()
         self.stop_command()
         self.frames.cancel()
+        self.sound.cancel()
+        with contextlib.suppress(Exception):
+            self.audio.stop()
         await asyncio.gather(
-            self.frames, *([self.command] if self.command else []), return_exceptions=True
+            self.frames, self.sound, *([self.command] if self.command else []),
+            return_exceptions=True,
         )
 
 

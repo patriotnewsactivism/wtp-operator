@@ -9,6 +9,12 @@ VERSION = 1
 MAX_FRAME = 1_000_000
 MAX_CONTROL = 32_768
 
+# Binary frames from the agent are: 32-byte session id + tag + payload.
+# Screen frames use the JPEG tag (0xFFD8) and go straight to an image;
+# audio frames use AUDIO_TAG, then a little-endian sample rate, then PCM.
+AUDIO_TAG = b"AUD1"
+AUDIO_RATE = 16_000
+
 
 class Message(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -280,6 +280,22 @@ agent's local OBS configuration (`WTP_CONFIG_PATH` or `WTP_OBS_PASSWORD`). The
 computer must be awake and signed in. Elevated prompts and Windows sign-in
 require local interaction.
 
+#### Studio audio
+
+While a live session is open the agent sends the computer's own sound to the
+phone, so you hear the program mix (or the call on screen) instead of only
+seeing it. The sound button in the top bar switches the phone speaker on or off,
+and the level meter beside it keeps moving even when the phone is muted. Both
+stay pinned to the top of the live screen in portrait, so no feature on this
+screen needs the phone turned sideways.
+
+Audio is captured from the default speakers through a WASAPI loopback input and
+streamed as 16 kHz mono while the session lasts; nothing is written to disk.
+This needs Windows 10 2004 or newer and `sounddevice` 0.5.5+, which the Windows
+agent installs with the package. An agent installed before this feature needs
+`python -m pip install -e .` once. If Windows exposes no loopback input, the
+live screen says so and the rest of the session keeps working.
+
 ### Private deployment
 
 For an always-on desk, set `WTP_REMOTE_SETUP_LOGIN` to the owner's Tailscale login.
@@ -293,7 +309,7 @@ sudo tailscale serve --bg --https=8443 http://127.0.0.1:18743
 Open the private HTTPS address to claim the desk and pair the interactive
 Windows agent. The production Compose file binds the hub to localhost and
 stores pairing and activity in a dedicated volume. Use one hub process for
-live sessions. Screen frames and literal input remain transient.
+live sessions. Screen frames, studio audio and literal input remain transient.
 
 ### Computer-use comparison
 

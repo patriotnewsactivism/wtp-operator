@@ -500,3 +500,86 @@ input.pin { font-family: var(--mono); letter-spacing: 0.25em; }
 }
 .desktop-toolbar button[aria-pressed="true"] { outline: 2px solid currentColor; }
 .desktop-approval { display: grid; gap: 8px; }
+
+/* ---------- live view: studio audio stays on screen in portrait ---------- */
+.desktop-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: grid;
+  gap: 8px;
+  margin: -16px -16px 0;
+  padding: 12px 16px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.audio-bar { display: flex; align-items: center; gap: 10px; }
+
+.audio-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.audio-toggle[aria-pressed="true"] {
+  color: #9ff0c6;
+  border-color: rgba(53, 208, 127, 0.42);
+}
+
+.audio-meter {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 12px;
+  border-radius: 999px;
+  background: #0d1117;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.audio-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #35d07f 0%, #8bd15a 55%, #f5a524 78%, #ff5d5d 100%);
+  transition: width 80ms linear;
+}
+
+.audio-peak {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: #eefcff;
+  opacity: 0.75;
+  transition: left 140ms ease-out;
+}
+
+.audio-state {
+  flex: none;
+  min-width: 46px;
+  text-align: right;
+  font: 600 10px/1 var(--mono);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@media (max-width: 430px) {
+  .audio-state { display: none; }
+}

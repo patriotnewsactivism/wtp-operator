@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from wtp_operator.remote import actions as catalog
 from wtp_operator.remote.live import LiveRelay
+from wtp_operator.remote.integrations import install_integrations, integration_authorized
 from wtp_operator.remote.security import (
     hash_pin,
     hash_token,
@@ -120,6 +121,9 @@ def create_app(
         # and has not expired; the key is regenerated with the database.
         return unsign(session_key(), request.cookies.get(COOKIE_NAME), SESSION_TTL) is not None
 
+    def controller_authorized(request):
+        return integration_authorized(request) or phone(request)
+
     def require_phone(request: Request) -> None:
         if not phone(request):
             raise HTTPException(status_code=401, detail="Sign in again")
@@ -155,7 +159,8 @@ def create_app(
             raise HTTPException(status_code=401, detail="Unknown device token")
         return device
 
-    live = LiveRelay(app, phone, agent_device, COOKIE_NAME) if desktop else None
+    live = LiveRelay(app, controller_authorized, agent_device, COOKIE_NAME) if desktop else None
+    app.state.integrations = install_integrations(app, store, live)
 
     # --- phone pages ----------------------------------------------------
     @app.get("/", include_in_schema=False)

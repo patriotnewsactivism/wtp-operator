@@ -2,10 +2,24 @@ window.openDesktop = (view, deviceId, back) => {
   "use strict";
   view.innerHTML = `
     <section class="card desktop-panel">
-      <div class="desktop-toolbar">
-        <button type="button" class="btn" data-back>Computers</button>
-        <label>Display <select data-display disabled></select></label>
-        <button type="button" class="btn" data-connect hidden>Reconnect</button>
+      <div class="desktop-sticky">
+        <div class="desktop-toolbar">
+          <button type="button" class="btn" data-back>Computers</button>
+          <label>Display <select data-display disabled></select></label>
+          <button type="button" class="btn" data-connect hidden>Reconnect</button>
+        </div>
+        <div class="audio-bar">
+          <button class="audio-toggle" type="button" data-audio-toggle aria-pressed="false">
+            <span data-audio-icon aria-hidden="true">🔇</span>
+            <span data-audio-label>Tap to hear</span>
+          </button>
+          <div class="audio-meter" role="meter" aria-label="Studio audio level"
+               aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span class="audio-fill" data-audio-fill></span>
+            <span class="audio-peak" data-audio-peak></span>
+          </div>
+          <span class="audio-state" data-audio-state>Waiting</span>
+        </div>
       </div>
       <p role="status" data-status>Connecting to Windows…</p>
       <canvas data-screen tabindex="0" aria-label="Windows desktop. Focus to send keyboard input." hidden></canvas>
@@ -66,7 +80,7 @@ window.openDesktop = (view, deviceId, back) => {
           <button type="button" class="btn" data-answer="no">Decline</button>
         </div>
       </div>
-      <details class="beta-panel" open>
+      <details class="beta-panel">
         <summary>Beta testing</summary>
         <label for="project">Registered project</label>
         <input id="project" value="chatscream" maxlength="64" spellcheck="false" autocapitalize="off" />
@@ -108,9 +122,17 @@ window.openDesktop = (view, deviceId, back) => {
   const approval = pick("[data-approval]");
   const result = pick("[data-result]");
   const modifiers = [...view.querySelectorAll("[data-mod]")];
+  const audioToggle = pick("[data-audio-toggle]");
+  const audioIcon = pick("[data-audio-icon]");
+  const audioLabel = pick("[data-audio-label]");
+  const audioState = pick("[data-audio-state]");
+  const audioMeter = pick(".audio-meter");
+  const audioFill = pick("[data-audio-fill]");
+  const audioPeak = pick("[data-audio-peak]");
   const lifecycle = new AbortController();
   let socket, pointer, pendingApproval, lastMove = 0;
   let ready = false, running = false, decoding = false, generation = 0, shownDisplay = 0;
+  let audio = null, audioLevel = 0, audioHigh = 0, meterTimer = null;
 
   function send(event) {
     if (socket?.readyState !== WebSocket.OPEN) return false;
@@ -160,12 +182,12 @@ window.openDesktop = (view, deviceId, back) => {
     updateControls();
   }
 
-  function handleFrame(blob) {
+  function handleFrame(buffer) {
     if (decoding || !ready) return;
     decoding = true;
     const frameGeneration = generation;
     const image = new Image();
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(new Blob([buffer], { type: "image/jpeg" }));
     const done = () => {
       URL.revokeObjectURL(url);
       decoding = false;
@@ -183,14 +205,122 @@ window.openDesktop = (view, deviceId, back) => {
     image.src = url;
   }
 
+  // ---------- studio audio ----------
+  function ensureAudio() {
+    if (audio) return audio;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    const context = new Ctx();
+    const gain = context.createGain();
+    gain.connect(context.destination);
+    audio = { context, gain, next: 0, muted: false };
+    return audio;
+  }
+
+  function renderAudio() {
+    if (!audio) {
+      audioIcon.textContent = "🔇";
+      audioLabel.textContent = "No sound support";
+      audioToggle.setAttribute("aria-pressed", "false");
+      return;
+    }
+    const playing = audio.context.state === "running" && !audio.muted;
+    audioIcon.textContent = playing ? "🔊" : "🔇";
+    audioLabel.textContent = audio.context.state !== "running"
+      ? "Tap to hear"
+      : (audio.muted ? "Muted" : "Sound on");
+    audioToggle.setAttribute("aria-pressed", String(playing));
+  }
+
+  function paintMeter() {
+    const shown = Math.min(1, Math.pow(audioLevel, 0.55));
+    audioFill.style.width = `${(shown * 100).toFixed(1)}%`;
+    audioPeak.style.left = `${(Math.min(1, Math.pow(audioHigh, 0.55)) * 100).toFixed(1)}%`;
+    audioMeter.setAttribute("aria-valuenow", String(Math.round(shown * 100)));
+  }
+
+  function startMeter() {
+    if (meterTimer) return;
+    meterTimer = setInterval(() => {
+      audioLevel *= 0.9;
+      audioHigh *= 0.94;
+      paintMeter();
+    }, 80);
+  }
+
+  function stopMeter() {
+    clearInterval(meterTimer);
+    meterTimer = null;
+    audioLevel = audioHigh = 0;
+    paintMeter();
+  }
+
+  function handleAudio(buffer) {
+    const header = new DataView(buffer);
+    const rate = header.getUint32(4, true) || 16000;
+    const samples = new Int16Array(buffer, 8, Math.floor((buffer.byteLength - 8) / 2));
+    if (!samples.length) return;
+    let energy = 0;
+    let peak = 0;
+    for (let index = 0; index < samples.length; index += 1) {
+      const sample = samples[index];
+      energy += sample * sample;
+      const size = Math.abs(sample);
+      if (size > peak) peak = size;
+    }
+    audioLevel = Math.max(Math.sqrt(energy / samples.length) / 32768, audioLevel);
+    audioHigh = Math.max(peak / 32768, audioHigh);
+    audioState.textContent = "Live";
+    paintMeter();
+    if (!audio || audio.muted || audio.context.state !== "running") return;
+    const context = audio.context;
+    const frame = context.createBuffer(1, samples.length, rate);
+    const channel = frame.getChannelData(0);
+    for (let index = 0; index < samples.length; index += 1) {
+      channel[index] = samples[index] / 32768;
+    }
+    const source = context.createBufferSource();
+    source.buffer = frame;
+    source.connect(audio.gain);
+    const now = context.currentTime;
+    if (audio.next < now + 0.05 || audio.next > now + 0.5) audio.next = now + 0.12;
+    source.start(audio.next);
+    audio.next += frame.duration;
+  }
+
+  audioToggle.addEventListener("click", async () => {
+    const engine = ensureAudio();
+    if (!engine) return;
+    if (engine.context.state !== "running") {
+      try {
+        await engine.context.resume();
+      } catch (_) {
+        /* still blocked until the phone allows audio */
+      }
+      engine.muted = false;
+    } else {
+      engine.muted = !engine.muted;
+    }
+    engine.gain.gain.value = engine.muted ? 0 : 1;
+    renderAudio();
+  });
+
   function connect() {
     reconnect.hidden = true;
     status.textContent = "Connecting to Windows…";
+    audioState.textContent = "Waiting";
+    ensureAudio();
+    renderAudio();
+    startMeter();
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     socket = new WebSocket(`${scheme}//${location.host}/api/live/${encodeURIComponent(deviceId)}`);
+    socket.binaryType = "arraybuffer";
     socket.onmessage = ({ data }) => {
-      if (data instanceof Blob) {
-        handleFrame(data);
+      if (data instanceof ArrayBuffer) {
+        const tag = new Uint8Array(data, 0, Math.min(4, data.byteLength));
+        const isAudio = tag[0] === 65 && tag[1] === 85 && tag[2] === 68 && tag[3] === 49;
+        if (isAudio) handleAudio(data);
+        else handleFrame(data);
         return;
       }
       const event = JSON.parse(data);
@@ -207,6 +337,9 @@ window.openDesktop = (view, deviceId, back) => {
         approval.hidden = false;
         approval.scrollIntoView({ block: "nearest" });
       } else {
+        if (event.type === "progress" && event.message.startsWith("Studio audio is unavailable")) {
+          audioState.textContent = "No audio";
+        }
         result.textContent = event.message;
         result.classList.toggle("error", event.type === "error");
         if (event.type === "result" || event.type === "error") {
@@ -234,6 +367,8 @@ window.openDesktop = (view, deviceId, back) => {
       resetInput();
       clearFrame();
       updateControls();
+      audioState.textContent = "Audio off";
+      stopMeter();
       status.textContent = event.reason || "Desktop disconnected. Check the agent and reconnect.";
     };
   }
@@ -243,6 +378,11 @@ window.openDesktop = (view, deviceId, back) => {
     clearFrame();
     lifecycle.abort();
     resetInput();
+    stopMeter();
+    if (audio) {
+      audio.context.close().catch(() => {});
+      audio = null;
+    }
     socket.onmessage = socket.onclose = null;
     socket.close();
   }

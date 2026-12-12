@@ -1,6 +1,7 @@
 """Regression coverage for the desktop relay and shared command runner."""
 from __future__ import annotations
 
+import array
 import asyncio
 
 import pytest
@@ -44,6 +45,9 @@ def test_desktop_is_paired_same_origin_and_single_controller(tmp_path):
                 agent.send_bytes(b"0" * 32 + frame)
                 agent.send_bytes(session.encode() + frame)
                 assert phone.receive_bytes() == frame
+                sound = b"AUD1" + (16000).to_bytes(4, "little") + b"\x01\x00\x02\x00"
+                agent.send_bytes(session.encode() + sound)
+                assert phone.receive_bytes() == sound
                 phone.send_json({"type": "text", "text": "private dictation"})
                 assert agent.receive_json() == {"type": "text", "text": "private dictation", "session": session}
                 assert client.get("/api/overview").json()["commands"] == []
@@ -134,3 +138,24 @@ def test_comparison_requires_verified_success_and_working_reference():
     assert compare([(fast, slow)])["fixture_gate_passed"]
     assert not compare([(fast, slow), (miss, slow)])["fixture_gate_passed"]
     assert not compare([(fast, unavailable)])["comparison_valid"]
+
+
+def test_studio_audio_downmixes_and_resamples_to_16k_mono():
+    from wtp_operator.remote.audio import _loopback_device, _mono
+
+    stereo = array.array("h", [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200])
+    samples = array.array("h")
+    samples.frombytes(_mono(stereo.tobytes(), channels=2, step=3))
+    assert samples == array.array("h", [350, 950])
+
+    class NoLoopback:
+        default = type("Defaults", (), {"device": [0, 0]})()
+
+        def query_devices(self):
+            return [{
+                "name": "Speakers", "index": 0, "max_input_channels": 0,
+                "max_output_channels": 2, "default_samplerate": 48000,
+            }]
+
+    with pytest.raises(RuntimeError, match="loopback"):
+        _loopback_device(NoLoopback())

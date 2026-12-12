@@ -220,4 +220,16 @@ def install_integrations(app, store, live):
             await socket.close(reason="Control was released")
         return {"status": "released"}
 
-    return sessions
+    async def expire_idle():
+        try:
+            while True:
+                await asyncio.sleep(10)
+                for device_id, socket in list(sessions.items()):
+                    timeout = 600 if socket.job_id else 60
+                    if socket.closed or time.monotonic() - socket.last_used > timeout:
+                        await release(device_id)
+        finally:
+            for device_id in list(sessions):
+                await release(device_id)
+
+    return sessions, expire_idle

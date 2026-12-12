@@ -90,6 +90,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         tasks: list[asyncio.Task] = []
+        tasks.append(asyncio.create_task(app.state.expire_integrations()))
         if app.state.demo:
             _seed_demo_device(app.state.store)
             tasks.append(asyncio.create_task(_demo_loop(app.state.store)))
@@ -160,7 +161,7 @@ def create_app(
         return device
 
     live = LiveRelay(app, controller_authorized, agent_device, COOKIE_NAME) if desktop else None
-    app.state.integrations = install_integrations(app, store, live)
+    app.state.integrations, app.state.expire_integrations = install_integrations(app, store, live)
 
     # --- phone pages ----------------------------------------------------
     @app.get("/", include_in_schema=False)

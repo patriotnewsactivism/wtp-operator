@@ -19,6 +19,8 @@ from fastapi import Depends, HTTPException, Request, Response
 
 from wtp_operator.remote.live import Controller
 from wtp_operator.remote.live_protocol import INPUT
+from wtp_operator.remote.security import new_pairing_code, hash_token
+from wtp_operator.remote import actions as catalog
 
 
 def integration_authorized(request) -> bool:
@@ -117,6 +119,16 @@ def install_integrations(app, store, live):
 
     root = "/api/integrations"
     deps = [Depends(require_service)]
+
+    @app.post(root + "/pairings", dependencies=deps)
+    async def pair(request: Request):
+        body = await request.json()
+        name, target = body.get("name", ""), body.get("target", "")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or target not in catalog.TARGET_LABELS:
+            raise HTTPException(400, "A computer name and supported target are required")
+        code = new_pairing_code()
+        store.create_pairing(hash_token(code), name.strip(), target)
+        return {"code": code, "expires_in": 900, "target": target}
 
     @app.get(root + "/devices", dependencies=deps)
     def devices():

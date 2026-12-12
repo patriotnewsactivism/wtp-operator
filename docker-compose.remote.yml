@@ -28,6 +28,8 @@ services:
     environment:
       WTP_REMOTE_DATA_DIR: /data
       WTP_REMOTE_DESKTOP: "1"
+      WTP_CONTROL_TOKEN: ${WTP_CONTROL_TOKEN:-}
+      WTP_CONTROL_DEVICES: ${WTP_CONTROL_DEVICES:-}
       WTP_REMOTE_SETUP_LOGIN: ${WTP_REMOTE_SETUP_LOGIN:?Set the private desk owner's Tailscale login}
     restart: unless-stopped
     healthcheck:

@@ -36,6 +36,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+desktop = [
+    "pillow>=10.4; sys_platform == 'linux'",
+    "python-xlib>=0.33; sys_platform == 'linux'",
+    "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-ScreenCaptureKit>=10; sys_platform == 'darwin'",
+]
 dev = [
     "pytest>=8.2.0",
     "pytest-asyncio>=0.23.0",

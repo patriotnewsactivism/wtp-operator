@@ -21,7 +21,7 @@ def pair_device(client: TestClient, name: str = "Studio PC", target: str = "wind
     code = pairing.json()["code"]
     registered = client.post(
         "/api/agent/register",
-        json={"code": code, "name": name, "platform": "windows"},
+        json={"code": code, "name": name, "platform": {"mac-mini": "darwin", "linux-mint": "linux"}.get(target, "windows")},
     )
     assert registered.status_code == 200, registered.text
     return registered.json()

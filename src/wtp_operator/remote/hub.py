@@ -283,9 +283,18 @@ def create_app(
     @app.post("/api/agent/register")
     def register(body: RegisterBody, request: Request) -> JSONResponse:
         throttle(request)
-        pairing = store.consume_pairing(hash_token(body.code.strip().upper()))
+        def matching_platform(target):
+            expected = catalog.DESKTOP_PLATFORMS.get(target)
+            platform = {"win32": "windows"}.get(expected, expected)
+            if target == "linux-mint":
+                return body.platform == platform
+            return expected is None or body.platform in {"unknown", platform}
+
+        pairing = store.consume_pairing(
+            hash_token(body.code.strip().upper()), allow_target=matching_platform
+        )
         if pairing is None:
-            raise HTTPException(status_code=401, detail="Pairing code is invalid or expired")
+            raise HTTPException(status_code=401, detail="Pairing code is invalid, expired, or for a different operating system")
         token = new_token()
         device = store.add_device(pairing["name"], pairing["target"], hash_token(token))
         for existing in store.list_devices():

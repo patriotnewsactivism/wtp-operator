@@ -98,12 +98,12 @@ class Store:
             )
         return pairing_id
 
-    def consume_pairing(self, code_hash: str) -> sqlite3.Row | None:
+    def consume_pairing(self, code_hash: str, allow_target=None) -> sqlite3.Row | None:
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM pairings WHERE code_hash = ? AND used = 0", (code_hash,)
             ).fetchone()
-            if row is None or row["expires_at"] < time.time():
+            if row is None or row["expires_at"] < time.time() or (allow_target and not allow_target(row["target"])):
                 return None
             conn.execute("UPDATE pairings SET used = 1 WHERE id = ?", (row["id"],))
         return row

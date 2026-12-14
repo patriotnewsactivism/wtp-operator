@@ -43,7 +43,10 @@ ALL_ACTIONS: dict[str, RemoteAction] = {
     ),
 }
 
+DESKTOP_PLATFORMS = {"windows": "win32", "linux-mint": "linux", "mac-mini": "darwin"}
+
 TARGET_LABELS: dict[str, str] = {
+    "linux-mint": "Linux Mint",
     "windows": "Windows PC",
     "mac-mini": "Mac mini",
     "hermes-contabo": "Hermes server",
@@ -59,6 +62,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
         "editor.resolve.open",
         "editor.final_cut.open",
     ),
+    "linux-mint": ("system.status", "news.drafts.open", "news.draft.open", "editor.resolve.open"),
     "hermes-contabo": ("system.status",),
     "vast-production": ("system.status",),
 }

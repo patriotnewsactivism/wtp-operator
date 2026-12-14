@@ -1,4 +1,4 @@
-"""In-memory relay for authenticated Windows desktop sessions."""
+"""In-memory relay for authenticated paired desktop sessions."""
 from __future__ import annotations
 
 import asyncio
@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
+from wtp_operator.remote.actions import DESKTOP_PLATFORMS
 from wtp_operator.remote.live_protocol import (
     AUDIO_TAG, INPUT, MAX_CONTROL, MAX_FRAME, OUTPUT, VERSION,
 )
@@ -83,7 +84,7 @@ class LiveRelay:
             await close(socket, 1008)
             return
         device_id = device["id"]
-        if device["target"] != "windows" or device["demo"] or self.available(device_id):
+        if device["target"] not in DESKTOP_PLATFORMS or device["demo"] or self.available(device_id):
             await close(socket, 1008)
             return
         agent = Agent(socket)
@@ -122,7 +123,7 @@ class LiveRelay:
             if self.agents.get(device_id) is agent:
                 self.agents.pop(device_id)
             if agent.controller:
-                await close(agent.controller.socket, 1011, "Windows agent disconnected")
+                await close(agent.controller.socket, 1011, "Desktop agent disconnected")
 
     async def controller(self, socket: WebSocket, device_id: str) -> None:
         origin = socket.headers.get("origin", "")

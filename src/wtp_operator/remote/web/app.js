@@ -21,6 +21,7 @@
   const TARGET_OPTIONS = [
     ["windows", "Windows PC"],
     ["mac-mini", "Mac mini"],
+    ["linux-mint", "Linux Mint (X11)"],
     ["hermes-contabo", "Hermes server"],
     ["vast-production", "Vast GPU worker"],
   ];

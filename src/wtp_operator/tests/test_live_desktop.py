@@ -13,12 +13,13 @@ from wtp_operator.desktop_control import DesktopCommands, Step, plan_steps
 from wtp_operator.remote.hub import create_app
 
 
-def test_desktop_is_paired_same_origin_and_single_controller(tmp_path):
+@pytest.mark.parametrize(("target", "platform"), [("windows", "windows"), ("linux-mint", "linux"), ("mac-mini", "darwin")])
+def test_desktop_is_paired_same_origin_and_single_controller(tmp_path, target, platform):
     origin = {"origin": "https://testserver"}
     with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as client:
         assert client.post("/api/setup", json={"pin": "900123"}).is_success
-        code = client.post("/api/pairings", json={"name": "Studio PC", "target": "windows"}).json()["code"]
-        pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC"}).json()
+        code = client.post("/api/pairings", json={"name": "Studio PC", "target": target}).json()["code"]
+        pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC", "platform": platform}).json()
         device_id = pairing["device_id"]
         agent_headers = {"authorization": f"Bearer {pairing['token']}"}
         live = f"wss://testserver/api/live/{device_id}"

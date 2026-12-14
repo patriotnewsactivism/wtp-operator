@@ -457,3 +457,31 @@ MIT License — See LICENSE file for details.
 ---
 
 **WTP News — Holding Power Accountable**
+
+### Pair Linux Mint or a Mac for desktop control
+
+This path uses the existing authenticated HTTPS desk and outbound agent connection.
+It does not open a remote-desktop port on the computer. Use an owner-controlled
+persistent hub with desktop support enabled (`WTP_REMOTE_DESKTOP=1`). Never paste
+the desk PIN, integration token, or one-time pairing code into chat.
+
+1. On the private WTP Operator desk, choose **Pair a computer**. Pick **Linux
+   Mint (X11)** or **Mac mini**, give it a distinct name, and create a one-time code.
+2. In a virtual environment in the intended, signed-in desktop session, install
+   the reviewed WTP Operator build with `python -m pip install '.[desktop]'`.
+3. From that desktop, run
+   `wtp-remote-agent --hub https://YOUR-PRIVATE-DESK --prompt-code --enable-desktop`.
+   Enter the code only on that computer. Linux requires a local unlocked
+   Cinnamon X11 session; it does not use a separate RDP or Wayland session. On Mac,
+   grant the launching app **Screen Recording** and **Accessibility** in macOS
+   System Settings, then restart the agent if prompted. Do not bypass the prompts.
+   Subsequent launches reuse the saved pairing without the code.
+4. Select the paired device in Atlas Desk or Copilot via the same Newsroom hub.
+   Test a picture, pointer, keystroke, then **Release control**, in a blank local
+   document. Verify a separate session cannot take control at the same time.
+
+Linux/macOS support manual screen, mouse, and keyboard. Voice/text requests can
+use the existing command route for a small fixed set: status, WordPress drafts,
+and approved app launches. These are not unrestricted natural-language operators
+and do not send desktop audio. Locked/unsupported desktop sessions remain local.
+Close the agent or revoke the paired device from the desk to remove access.

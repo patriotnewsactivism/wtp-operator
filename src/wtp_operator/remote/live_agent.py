@@ -1,4 +1,4 @@
-"""Connect the paired Windows agent to the desk's interactive relay."""
+"""Connect the paired desktop agent to the desk's interactive relay."""
 from __future__ import annotations
 
 import asyncio
@@ -6,6 +6,7 @@ import contextlib
 import json
 import re
 import struct
+import sys
 import threading
 import uuid
 from urllib.parse import urlsplit, urlunsplit
@@ -13,17 +14,74 @@ from urllib.parse import urlsplit, urlunsplit
 from websockets.exceptions import WebSocketException
 from websockets.legacy.client import connect
 
-from wtp_operator.desktop_control import DesktopCommands
+from wtp_operator.desktop_actions import run_action
+from wtp_operator.remote import actions as catalog
 from wtp_operator.remote.audio import SystemAudio
 from wtp_operator.remote.live_protocol import (
     AUDIO_TAG, INPUT, MAX_CONTROL, VERSION, Approval, Button, Display, Key, Move, Note, Reset,
     Scroll, Text,
 )
-from wtp_operator.windows_desktop import WindowsDesktop
+
+
+class PairedDesktopCommands:
+    """Exact, fixed desktop requests. No shell and no generic automation."""
+    fixed = {
+        "check status": "system.status",
+        "system status": "system.status",
+        "open news drafts": "news.drafts.open",
+        "open wordpress drafts": "news.drafts.open",
+        "open davinci resolve": "editor.resolve.open",
+        "open final cut pro": "editor.final_cut.open",
+    }
+
+    def __init__(self, desktop, target: str):
+        self.desktop = desktop
+        self.target = target
+
+    async def run(self, text, progress, approve):
+        key = " ".join(text.casefold().strip().rstrip(".?!").removeprefix("please ").split())
+        draft = re.fullmatch(r"open (?:wordpress )?draft ([1-9]\d{0,17})", key)
+        action = "news.draft.open" if draft else self.fixed.get(key)
+        if action is None:
+            raise ValueError("Try check status, open WordPress drafts, or open DaVinci Resolve. Use the desktop for other actions.")
+        request = catalog.build_request(self.target, action, int(draft[1]) if draft else None)
+        self.desktop.require_ready()
+        if catalog.ALL_ACTIONS[action].confirm and not await approve(f"{catalog.ALL_ACTIONS[action].label} on this computer?"):
+            return "Not approved. Nothing was opened."
+        self.desktop.require_ready()
+        result = await asyncio.to_thread(run_action, request)
+        if action == "system.status":
+            return f"{catalog.TARGET_LABELS[self.target]} desktop is responsive."
+        return f"Sent an open request for {result.get('target', 'the app')}; check the desktop to verify it opened."
+
+    async def close(self):
+        pass
+
+
+def desktop_and_commands(target):
+    if catalog.DESKTOP_PLATFORMS.get(target) != sys.platform:
+        raise RuntimeError("The paired target does not match this computer.")
+    if target == "windows":
+        from wtp_operator.desktop_control import DesktopCommands
+        from wtp_operator.windows_desktop import WindowsDesktop
+
+        desktop = WindowsDesktop()
+        return desktop, DesktopCommands(desktop, remote=True)
+    if target == "linux-mint":
+        from wtp_operator.linux_desktop import LinuxDesktop
+
+        desktop = LinuxDesktop()
+    elif target == "mac-mini":
+        from wtp_operator.macos_desktop import MacOSDesktop
+
+        desktop = MacOSDesktop()
+    else:
+        raise RuntimeError("This target has no desktop adapter.")
+    return desktop, PairedDesktopCommands(desktop, target)
 
 
 class LiveSession:
-    def __init__(self, desktop, commands, socket, session: str):
+    def __init__(self, desktop, commands, socket, session: str, *, audio_enabled: bool = True):
         self.desktop = desktop
         self.commands = commands
         self.socket = socket
@@ -32,9 +90,9 @@ class LiveSession:
         self.boxes = []
         self.approval: tuple[str, asyncio.Future] | None = None
         self.command: asyncio.Task | None = None
-        self.audio = SystemAudio(asyncio.get_running_loop())
+        self.audio = SystemAudio(asyncio.get_running_loop()) if audio_enabled else None
         self.frames = asyncio.create_task(self.capture())
-        self.sound = asyncio.create_task(self.stream_audio())
+        self.sound = asyncio.create_task(self.stream_audio()) if self.audio else None
 
     async def emit(self, kind: str, message: str, request_id: str = "") -> None:
         await self.socket.send(json.dumps({
@@ -45,8 +103,12 @@ class LiveSession:
         previous = None
         while True:
             frame = None
-            if self.desktop.ready():
-                self.boxes = self.desktop.monitors()
+            try:
+                ready = self.desktop.ready()
+                self.boxes = self.desktop.monitors() if ready else []
+            except (RuntimeError, OSError):
+                ready = False
+            if ready:
                 self.display = min(self.display, max(0, len(self.boxes) - 1))
                 display = self.display
                 if self.boxes:
@@ -57,6 +119,8 @@ class LiveSession:
                     if display != self.display:
                         continue
                 status = "ready" if frame else "unavailable"
+                if status != "ready":
+                    self.boxes = []
             else:
                 self.boxes = []
                 status = "locked"
@@ -179,13 +243,16 @@ class LiveSession:
         self.release()
         self.stop_command()
         self.frames.cancel()
-        self.sound.cancel()
-        with contextlib.suppress(Exception):
-            self.audio.stop()
-        await asyncio.gather(
-            self.frames, self.sound, *([self.command] if self.command else []),
-            return_exceptions=True,
-        )
+        pending = [self.frames]
+        if self.sound:
+            self.sound.cancel()
+            pending.append(self.sound)
+        if self.audio:
+            with contextlib.suppress(Exception):
+                self.audio.stop()
+        if self.command:
+            pending.append(self.command)
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 async def serve(config: dict) -> None:
@@ -196,8 +263,8 @@ async def serve(config: dict) -> None:
         "wss" if url.scheme == "https" else "ws", url.netloc,
         url.path.rstrip("/") + "/api/live/agent", f"v={VERSION}", "",
     ))
-    desktop = WindowsDesktop()
-    commands = DesktopCommands(desktop, remote=True)
+    target = config["target"]
+    desktop, commands = desktop_and_commands(target)
     try:
         while True:
             active = None
@@ -216,7 +283,7 @@ async def serve(config: dict) -> None:
                             if message == {"type": "start"} and re.fullmatch(r"[a-f0-9]{32}", session):
                                 if active:
                                     await active.close()
-                                active = LiveSession(desktop, commands, socket, session)
+                                active = LiveSession(desktop, commands, socket, session, audio_enabled=(target == "windows"))
                             elif active and active.id == session:
                                 if message == {"type": "stop"}:
                                     await active.close()

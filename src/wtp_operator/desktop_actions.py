@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 Action = Literal[
     "news.drafts.open", "news.draft.open", "editor.resolve.open", "editor.final_cut.open", "system.status",
 ]
-Target = Literal["windows", "mac-mini", "hermes-contabo", "vast-production"]
+Target = Literal["windows", "linux-mint", "mac-mini", "hermes-contabo", "vast-production"]
 WORDPRESS_ADMIN = "https://www.wtpnews.org/wp-admin"
 VAST_INSTANCE = "61836213"
 
@@ -43,7 +43,7 @@ def run_action(request: DesktopAction) -> dict[str, str]:
     if request.target in ("hermes-contabo", "vast-production"):
         return _remote_status(request.target)
 
-    expected = "Windows" if request.target == "windows" else "Darwin"
+    expected = {"windows": "Windows", "linux-mint": "Linux", "mac-mini": "Darwin"}[request.target]
     if system != expected:
         raise RuntimeError("Send this action to the selected computer's local operator")
     if request.action == "system.status":
@@ -58,6 +58,8 @@ def run_action(request: DesktopAction) -> dict[str, str]:
         target = f"{WORDPRESS_ADMIN}/{page}"
         if system == "Windows":
             os.startfile(target)
+        elif system == "Linux":
+            subprocess.Popen(["xdg-open", target], start_new_session=True)
         else:
             _open_on_mac(target)
         return {"status": "launch_requested", "target": "WTP News drafts"}
@@ -72,6 +74,11 @@ def run_action(request: DesktopAction) -> dict[str, str]:
         if not resolve.is_file():
             raise RuntimeError("DaVinci Resolve was not found on this computer")
         subprocess.Popen([str(resolve)], cwd=resolve.parent)
+    elif system == "Linux":
+        resolve = Path("/opt/resolve/bin/resolve")
+        if not resolve.is_file():
+            raise RuntimeError("DaVinci Resolve was not found on this computer")
+        subprocess.Popen([str(resolve)], cwd=resolve.parent, start_new_session=True)
     else:
         _open_on_mac("-a", "DaVinci Resolve")
     return {"status": "launch_requested", "target": "DaVinci Resolve"}

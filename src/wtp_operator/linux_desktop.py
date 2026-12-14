@@ -48,7 +48,8 @@ def _unlocked(session: str, display: str) -> bool:
     try:
         output = _query(
             "/usr/bin/loginctl", "show-session", session,
-            "--property=Active,Remote,LockedHint,Type,User,Display",
+            "-p", "Active", "-p", "Remote", "-p", "LockedHint",
+            "-p", "Type", "-p", "User", "-p", "Display",
         )
         props = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
         if any(props.get(k) != v for k, v in {

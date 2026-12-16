@@ -42,6 +42,7 @@ desktop = [
     "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
     "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
     "pyobjc-framework-ScreenCaptureKit>=10; sys_platform == 'darwin'",
+    "pytesseract>=0.3.10",
 ]
 dev = [
     "pytest>=8.2.0",

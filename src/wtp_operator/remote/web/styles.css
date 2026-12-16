@@ -583,3 +583,46 @@ input.pin { font-family: var(--mono); letter-spacing: 0.25em; }
 @media (max-width: 430px) {
   .audio-state { display: none; }
 }
+
+/* ---------- voice control and preset info ---------- */
+.voice-hint h3 { margin: 0; font-size: 16px; letter-spacing: -0.01em; }
+.voice-hint p { margin: 8px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+.voice-hint-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.voice-examples {
+  font: 12px/1.7 var(--mono);
+  color: #8fa0b3;
+}
+
+.voice-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.voice-bar .btn { flex: 1 1 auto; }
+.voice-state {
+  flex: 1 1 100%;
+  font: 600 11px/1.4 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.btn.listening {
+  color: #1a1405;
+  background: linear-gradient(165deg, #ff8f6b, #f05a3c);
+  border-color: #ff7a58;
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes voice-pulse {
+  50% { box-shadow: 0 0 0 6px rgba(240, 90, 60, 0.22); }
+}
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+@media (max-width: 430px) {
+  .profile-grid { grid-template-columns: minmax(0, 1fr); }
+}

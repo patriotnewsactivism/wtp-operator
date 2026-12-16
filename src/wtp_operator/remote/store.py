@@ -1,6 +1,7 @@
 """SQLite persistence for the remote desk: devices, pairings and commands."""
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import time
@@ -87,6 +88,20 @@ class Store:
             return bool(conn.execute(
                 "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (key, value)
             ).rowcount)
+
+    # --- preset info ----------------------------------------------------
+    def get_profile(self) -> dict[str, str]:
+        raw = self.get_setting("profile")
+        if not raw:
+            return {}
+        try:
+            fields = json.loads(raw)
+        except ValueError:
+            return {}
+        return fields if isinstance(fields, dict) else {}
+
+    def set_profile(self, fields: dict[str, str]) -> None:
+        self.set_setting("profile", json.dumps(fields, sort_keys=True))
 
     # --- pairings -------------------------------------------------------
     def create_pairing(self, code_hash: str, name: str, target: str, ttl: int = 900) -> str:

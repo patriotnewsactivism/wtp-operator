@@ -11,16 +11,19 @@ import threading
 import uuid
 from urllib.parse import urlsplit, urlunsplit
 
+import httpx
 from websockets.exceptions import WebSocketException
 from websockets.legacy.client import connect
 
 from wtp_operator.desktop_actions import run_action
 from wtp_operator.remote import actions as catalog
 from wtp_operator.remote.audio import SystemAudio
+from wtp_operator.remote.intents import NotAnIntent
 from wtp_operator.remote.live_protocol import (
     AUDIO_TAG, INPUT, MAX_CONTROL, VERSION, Approval, Button, Display, Key, Move, Note, Reset,
     Scroll, Text,
 )
+from wtp_operator.remote.operator import DesktopOperator
 
 
 class PairedDesktopCommands:
@@ -80,10 +83,30 @@ def desktop_and_commands(target):
     return desktop, PairedDesktopCommands(desktop, target)
 
 
+def fetch_profile(hub: str, token: str) -> dict[str, str]:
+    """Read the desk's saved preset info before a session starts."""
+    try:
+        with httpx.Client(timeout=10) as client:
+            response = client.get(
+                f"{hub}/api/agent/profile", headers={"Authorization": f"Bearer {token}"}
+            )
+        if response.status_code == 200:
+            fields = response.json().get("fields")
+            if isinstance(fields, dict):
+                return {key: str(value) for key, value in fields.items()}
+    except (httpx.HTTPError, ValueError, TypeError):
+        pass
+    return {}
+
+
 class LiveSession:
-    def __init__(self, desktop, commands, socket, session: str, *, audio_enabled: bool = True):
+    def __init__(
+        self, desktop, commands, socket, session: str, *,
+        audio_enabled: bool = True, profile: dict[str, str] | None = None,
+    ):
         self.desktop = desktop
         self.commands = commands
+        self.profile = profile or {}
         self.socket = socket
         self.id = session
         self.display = 0
@@ -182,7 +205,14 @@ class LiveSession:
             async def progress(message):
                 await self.emit("progress", message)
 
-            result = await self.commands.run(text, progress, self.approve)
+            operator = DesktopOperator(
+                self.desktop, self.profile, approve=self.approve, progress=progress,
+                display=self.display,
+            )
+            try:
+                result = await operator.run(text)
+            except NotAnIntent:
+                result = await self.commands.run(text, progress, self.approve)
         except asyncio.CancelledError:
             await self.emit("result", "Command stopped.")
             raise
@@ -283,7 +313,13 @@ async def serve(config: dict) -> None:
                             if message == {"type": "start"} and re.fullmatch(r"[a-f0-9]{32}", session):
                                 if active:
                                     await active.close()
-                                active = LiveSession(desktop, commands, socket, session, audio_enabled=(target == "windows"))
+                                profile = await asyncio.to_thread(
+                                    fetch_profile, config["hub"], config["token"]
+                                )
+                                active = LiveSession(
+                                    desktop, commands, socket, session,
+                                    audio_enabled=(target == "windows"), profile=profile,
+                                )
                             elif active and active.id == session:
                                 if message == {"type": "stop"}:
                                     await active.close()

@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from wtp_operator.remote import actions as catalog
+from wtp_operator.remote import profile as presets
 from wtp_operator.remote.live import LiveRelay
 from wtp_operator.remote.integrations import install_integrations, integration_authorized
 from wtp_operator.remote.security import (
@@ -65,6 +66,10 @@ class ReportBody(BaseModel):
     command_id: str
     status: str
     detail: str | None = Field(default=None, max_length=400)
+
+
+class ProfileBody(BaseModel):
+    fields: dict[str, str] = Field(default_factory=dict)
 
 
 # --- app factory --------------------------------------------------------
@@ -207,6 +212,19 @@ def create_app(
         return {"ok": True}
 
     # --- phone API ------------------------------------------------------
+    @app.get("/api/profile", dependencies=[Depends(require_phone)])
+    def get_profile() -> dict:
+        return {"fields": store.get_profile()}
+
+    @app.put("/api/profile", dependencies=[Depends(require_phone)])
+    def put_profile(body: ProfileBody) -> dict:
+        try:
+            fields = presets.clean(body.fields)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        store.set_profile(fields)
+        return {"ok": True, "fields": fields}
+
     @app.get("/api/overview", dependencies=[Depends(require_phone)])
     def overview() -> dict:
         store.expire_stale()
@@ -308,6 +326,12 @@ def create_app(
                 "name": device["name"],
             }
         )
+
+    @app.get("/api/agent/profile")
+    def agent_profile(device: dict = Depends(agent_device)) -> dict:
+        if device["target"] not in catalog.DESKTOP_PLATFORMS:
+            raise HTTPException(status_code=403, detail="Preset info is only for paired desktops")
+        return {"fields": store.get_profile()}
 
     @app.post("/api/agent/poll")
     def poll(request: Request, device: dict = Depends(agent_device)) -> dict:

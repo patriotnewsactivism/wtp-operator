@@ -333,6 +333,12 @@ Windows agent. The production Compose file binds the hub to localhost and
 stores pairing and activity in a dedicated volume. Use one hub process for
 live sessions. Screen frames, studio audio and literal input remain transient.
 
+Behind a proxy that terminates TLS and rewrites `Host` (a load balancer, the Base44 preview),
+set `WTP_REMOTE_PUBLIC_ORIGIN` to the exact address you open the desk at and
+`WTP_REMOTE_TRUST_PROXY=1` so the live desktop socket is accepted, and keep
+`WTP_REMOTE_DESKTOP=1` so the live relay is mounted. Direct and `tailscale serve` addresses
+need none of them.
+
 ### Computer-use comparison
 
 Run the browser fixture with

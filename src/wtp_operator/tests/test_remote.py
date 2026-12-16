@@ -191,3 +191,34 @@ def test_simulated_results_cover_every_action():
             draft = 7 if key == "news.draft.open" else None
             status, detail = catalog.simulate_execution(target, key, draft)
             assert status == "done" and detail
+
+
+def test_profile_is_saved_for_the_phone_and_delivered_to_the_agent(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        assert client.get("/api/profile").json() == {"fields": {}}
+        saved = client.put(
+            "/api/profile",
+            json={"fields": {"email": " me@example.com ", "phone": "555-0100"}},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["fields"] == {"email": "me@example.com", "phone": "555-0100"}
+        assert client.get("/api/profile").json()["fields"]["phone"] == "555-0100"
+
+        device = pair_device(client)
+        headers = {"Authorization": f"Bearer {device['token']}"}
+        agent = client.get("/api/agent/profile", headers=headers)
+        assert agent.status_code == 200
+        assert agent.json()["fields"]["email"] == "me@example.com"
+
+        server = pair_device(client, name="Hermes", target="hermes-contabo")
+        server_headers = {"Authorization": f"Bearer {server['token']}"}
+        assert client.get("/api/agent/profile", headers=server_headers).status_code == 403
+
+
+def test_profile_rejects_unknown_fields_and_requires_sign_in(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.get("/api/profile").status_code == 401
+        claim(client)
+        assert client.put("/api/profile", json={"fields": {"nope": "x"}}).status_code == 400
+        assert client.put("/api/profile", json={"fields": {"email": "x" * 201}}).status_code == 400

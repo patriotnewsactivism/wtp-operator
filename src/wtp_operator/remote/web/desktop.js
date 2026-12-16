@@ -62,6 +62,14 @@ window.openDesktop = (view, deviceId, back) => {
       </details>
     </section>
     <section class="card desktop-command">
+      <div class="voice-bar">
+        <button type="button" class="btn primary" data-voice aria-pressed="false" disabled>🎙 Speak</button>
+        <button type="button" class="btn" data-fill disabled>Fill my details</button>
+        <button type="button" class="btn" data-captcha disabled>Solve captcha</button>
+        <span class="voice-state" data-voice-state>Tap Speak, then talk</span>
+      </div>
+      <p class="voice-examples">“click 640 360” · “double click” · “type my email” ·
+         “press enter” · “scroll down” · “fill my details” · “solve the captcha”</p>
       <form data-form>
         <label for="desktop-text">What should the laptop do?</label>
         <textarea id="desktop-text" maxlength="2000" rows="2" required
@@ -115,9 +123,15 @@ window.openDesktop = (view, deviceId, back) => {
   const issue = pick("#issue");
   const noteStatus = pick("[data-note-status]");
   const project = pick("#project");
-  const actions = [...view.querySelectorAll("[data-beta], [data-ram], [data-insert]")];
+  const actions = [...view.querySelectorAll(
+    "[data-beta], [data-ram], [data-insert], [data-voice], [data-fill], [data-captcha]"
+  )];
   const submit = pick("[data-send]");
   const stop = pick("[data-stop]");
+  const voiceButton = pick("[data-voice]");
+  const fillButton = pick("[data-fill]");
+  const captchaButton = pick("[data-captcha]");
+  const voiceState = pick("[data-voice-state]");
   const status = pick("[data-status]");
   const approval = pick("[data-approval]");
   const result = pick("[data-result]");
@@ -369,6 +383,8 @@ window.openDesktop = (view, deviceId, back) => {
       updateControls();
       audioState.textContent = "Audio off";
       stopMeter();
+      stopVoice();
+      voiceState.textContent = "Reconnect to use voice control";
       status.textContent = event.reason || "Desktop disconnected. Check the agent and reconnect.";
     };
   }
@@ -377,6 +393,7 @@ window.openDesktop = (view, deviceId, back) => {
     ready = false;
     clearFrame();
     lifecycle.abort();
+    stopVoice();
     resetInput();
     stopMeter();
     if (audio) {
@@ -488,6 +505,7 @@ window.openDesktop = (view, deviceId, back) => {
   });
   function run(text, field) {
     if (!ready || running || !text.trim()) return;
+    stopVoice();
     resetInput();
     const type = field === literal ? "text" : "command";
     if (!send({ type, text })) {
@@ -501,6 +519,78 @@ window.openDesktop = (view, deviceId, back) => {
     result.scrollIntoView({ block: "nearest" });
     updateControls();
   }
+
+  // ---------- voice ----------
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let listening = null;
+
+  function stopVoice() {
+    if (!listening) return;
+    try {
+      listening.stop();
+    } catch (_) {
+      /* already stopped */
+    }
+  }
+
+  function speak(field, onFinal) {
+    if (!Recognition) {
+      voiceState.textContent = "Voice input is not available in this browser — type it instead.";
+      return;
+    }
+    if (listening) {
+      stopVoice();
+      return;
+    }
+    const recognition = new Recognition();
+    recognition.lang = "en-US";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+    let finalText = "";
+    let failed = false;
+    recognition.onresult = (event) => {
+      let text = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        text += event.results[index][0].transcript;
+      }
+      field.value = text.trim();
+      if (event.results[event.results.length - 1].isFinal) finalText = text.trim();
+    };
+    recognition.onerror = (event) => {
+      failed = true;
+      voiceState.textContent = event.error === "not-allowed"
+        ? "Microphone permission is blocked for this site."
+        : "Voice input stopped — tap Speak and try again.";
+    };
+    recognition.onend = () => {
+      listening = null;
+      voiceButton.classList.remove("listening");
+      voiceButton.setAttribute("aria-pressed", "false");
+      if (!failed) voiceState.textContent = "Tap Speak, then talk";
+      const text = finalText.trim();
+      if (text) {
+        field.value = text;
+        onFinal?.(text);
+      }
+    };
+    listening = recognition;
+    voiceButton.classList.add("listening");
+    voiceButton.setAttribute("aria-pressed", "true");
+    voiceState.textContent = "Listening…";
+    try {
+      recognition.start();
+    } catch (_) {
+      listening = null;
+      voiceButton.classList.remove("listening");
+      voiceButton.setAttribute("aria-pressed", "false");
+      voiceState.textContent = "Voice input could not start — try again.";
+    }
+  }
+
+  voiceButton.addEventListener("click", () => speak(input, () => run(input.value, input)));
+  fillButton.addEventListener("click", () => run("fill my details"));
+  captchaButton.addEventListener("click", () => run("solve the captcha"));
 
   function projectName() {
     const name = project.value.trim().toLowerCase();

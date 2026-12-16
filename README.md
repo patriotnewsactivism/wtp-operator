@@ -280,6 +280,28 @@ agent's local OBS configuration (`WTP_CONFIG_PATH` or `WTP_OBS_PASSWORD`). The
 computer must be awake and signed in. Elevated prompts and Windows sign-in
 require local interaction.
 
+#### Voice driving, preset info and captchas
+
+Every paired desktop (Windows, Linux Mint X11 and Mac mini) accepts the same
+plain-language steps. Tap **Speak** in the phone's command box and say what you
+want; the phone runs it when you stop talking. Examples:
+
+- `click 640 360`, `click 50% 30%`, `click center`, `double click`, `right click 100 200`
+- `type hello there`, `press enter`, `press ctrl+s`, `scroll down 3`
+- `fill my email` or `fill my details`
+- `solve the captcha`
+- Chain steps with `then`: `click 640 360 then type my email then press enter`
+
+Coordinates are pixels on the primary display, or percentages of it. Preset info
+is saved once under **Preset info** on the desk and delivered only to paired
+computers when a fill command runs. `fill my details` types the saved values in
+form order separated by Tab, so focus the first field first. Captcha solving uses
+local OCR (Pillow, `pytesseract` and the Tesseract binary) for simple text
+captchas; when OCR is unavailable or unsure, the desk asks you to say the
+characters instead. Voice input uses the phone browser's speech recognition; type
+the same words when the browser has no microphone support. Unrecognised requests
+fall back to the existing command runner for that computer.
+
 #### Studio audio
 
 While a live session is open the agent sends the computer's own sound to the
@@ -366,9 +388,11 @@ Atlas handoff below): servers only report `system.status`; the Windows PC can op
 list, a single draft by post ID, and DaVinci Resolve; the Mac mini can also open Final Cut
 Pro. The agent saves its pairing to `~/.wtp-remote/agent.json`; `--once` runs a single poll.
 
-**Safety:** the desk can only ever request actions from that fixed catalog, every computer
-holds its own revocable token (stored hashed), the phone unlocks with a PIN stored
-PBKDF2-hashed, and each request shows up in the desk's activity log.
+**Safety:** outside an opted-in live desktop session the desk can only request actions
+from that fixed catalog; live input is limited to the validated pointer, key, text,
+preset-fill and captcha steps. Every computer holds its own revocable token (stored
+hashed), the phone unlocks with a PIN stored PBKDF2-hashed, and each catalog request
+shows up in the desk's activity log.
 
 **Before you expose it to the internet:** put it behind HTTPS (reverse proxy or Tailscale),
 claim it right after the first start, and use a long PIN.
@@ -480,8 +504,9 @@ the desk PIN, integration token, or one-time pairing code into chat.
    Test a picture, pointer, keystroke, then **Release control**, in a blank local
    document. Verify a separate session cannot take control at the same time.
 
-Linux/macOS support manual screen, mouse, and keyboard. Voice/text requests can
-use the existing command route for a small fixed set: status, WordPress drafts,
-and approved app launches. These are not unrestricted natural-language operators
-and do not send desktop audio. Locked/unsupported desktop sessions remain local.
+Linux/macOS support manual screen, mouse, and keyboard. Voice/text requests use
+the same natural-language operator as Windows for click, type, key, scroll,
+preset-info fill and captcha steps, and fall back to the fixed catalog (status,
+WordPress drafts, approved app launches) for anything else. They do not send
+desktop audio. Locked/unsupported desktop sessions remain local.
 Close the agent or revoke the paired device from the desk to remove access.

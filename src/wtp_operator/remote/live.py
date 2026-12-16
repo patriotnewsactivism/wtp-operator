@@ -1,4 +1,5 @@
 """In-memory relay for authenticated paired desktop sessions."""
+
 from __future__ import annotations
 
 import asyncio
@@ -13,7 +14,12 @@ from pydantic import ValidationError
 
 from wtp_operator.remote.actions import DESKTOP_PLATFORMS
 from wtp_operator.remote.live_protocol import (
-    AUDIO_TAG, INPUT, MAX_CONTROL, MAX_FRAME, OUTPUT, VERSION,
+    AUDIO_TAG,
+    INPUT,
+    MAX_CONTROL,
+    MAX_FRAME,
+    OUTPUT,
+    VERSION,
 )
 
 
@@ -79,7 +85,7 @@ class LiveRelay:
             await close(socket, 1008)
             return
         try:
-            device = self.authorize_agent(socket)
+            device = await self.authorize_agent(socket)
         except HTTPException:
             await close(socket, 1008)
             return
@@ -110,7 +116,10 @@ class LiveRelay:
                             await asyncio.wait_for(controller.socket.send_bytes(frame[32:]), 2)
                     elif (payload := raw.get("text")) and len(payload) <= MAX_CONTROL:
                         message = json.loads(payload)
-                        if isinstance(message, dict) and message.pop("session", None) == controller.session:
+                        if (
+                            isinstance(message, dict)
+                            and message.pop("session", None) == controller.session
+                        ):
                             event = OUTPUT.validate_python(message)
                             await asyncio.wait_for(
                                 controller.socket.send_text(event.model_dump_json()), 2

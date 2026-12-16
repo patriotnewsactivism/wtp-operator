@@ -29,6 +29,8 @@ dependencies = [
     "python-dotenv>=1.0.1",
     "fastapi>=0.110.0",
     "uvicorn[standard]>=0.29.0",
+    "asyncpg>=0.30.0",
+    "aiosqlite>=0.20.0",
     "pillow>=10.4; sys_platform == 'win32'",
     "psutil>=6.1; sys_platform == 'win32'",
     "sounddevice>=0.5.5; sys_platform == 'win32'",
@@ -36,6 +38,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+desktop = [
+    "pillow>=10.4; sys_platform == 'linux'",
+    "python-xlib>=0.33; sys_platform == 'linux'",
+    "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-ScreenCaptureKit>=10; sys_platform == 'darwin'",
+    "pytesseract>=0.3.10",
+]
 dev = [
     "pytest>=8.2.0",
     "pytest-asyncio>=0.23.0",

@@ -1,28 +1,55 @@
-"""In-memory relay for authenticated Windows desktop sessions."""
+"""In-memory relay for authenticated paired desktop sessions."""
+
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import json
+import os
 import uuid
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
+from wtp_operator.remote.actions import DESKTOP_PLATFORMS
 from wtp_operator.remote.live_protocol import (
-    AUDIO_TAG, INPUT, MAX_CONTROL, MAX_FRAME, OUTPUT, VERSION,
+    AUDIO_TAG,
+    INPUT,
+    MAX_CONTROL,
+    MAX_FRAME,
+    OUTPUT,
+    VERSION,
 )
+
+
+def proxy_terminates_tls() -> bool:
+    """Set when a TLS proxy forwards plain ws to this desk (WTP_REMOTE_TRUST_PROXY=1)."""
+    return os.environ.get("WTP_REMOTE_TRUST_PROXY") == "1"
 
 
 def secure_socket(socket: WebSocket) -> bool:
     loopback = ("127.0.0.1", "::1")
-    return socket.url.scheme == "wss" or (
+    return socket.url.scheme == "wss" or proxy_terminates_tls() or (
         socket.url.hostname in ("localhost", *loopback)
         and socket.client is not None
         and socket.client.host in loopback
     )
+
+
+def origin_allowed(origin: str, request_origin: str) -> bool:
+    """Only this desk's own page may open a live desktop session.
+
+    A TLS proxy that rewrites the Host header (the Base44 preview proxy does)
+    makes the page origin differ from Host, so the desk also accepts the exact
+    public address it is reached at, set as WTP_REMOTE_PUBLIC_ORIGIN.
+    """
+    if not origin:
+        return False
+    if origin == request_origin:
+        return True
+    public = os.environ.get("WTP_REMOTE_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    return bool(public) and origin == public
 
 
 async def close(socket: WebSocket, code: int = 1000, reason: str = "") -> None:
@@ -78,12 +105,12 @@ class LiveRelay:
             await close(socket, 1008)
             return
         try:
-            device = self.authorize_agent(socket)
+            device = await self.authorize_agent(socket)
         except HTTPException:
             await close(socket, 1008)
             return
         device_id = device["id"]
-        if device["target"] != "windows" or device["demo"] or self.available(device_id):
+        if device["target"] not in DESKTOP_PLATFORMS or device["demo"] or self.available(device_id):
             await close(socket, 1008)
             return
         agent = Agent(socket)
@@ -109,7 +136,10 @@ class LiveRelay:
                             await asyncio.wait_for(controller.socket.send_bytes(frame[32:]), 2)
                     elif (payload := raw.get("text")) and len(payload) <= MAX_CONTROL:
                         message = json.loads(payload)
-                        if isinstance(message, dict) and message.pop("session", None) == controller.session:
+                        if (
+                            isinstance(message, dict)
+                            and message.pop("session", None) == controller.session
+                        ):
                             event = OUTPUT.validate_python(message)
                             await asyncio.wait_for(
                                 controller.socket.send_text(event.model_dump_json()), 2
@@ -122,19 +152,20 @@ class LiveRelay:
             if self.agents.get(device_id) is agent:
                 self.agents.pop(device_id)
             if agent.controller:
-                await close(agent.controller.socket, 1011, "Windows agent disconnected")
+                await close(agent.controller.socket, 1011, "Desktop agent disconnected")
 
     async def controller(self, socket: WebSocket, device_id: str) -> None:
         origin = socket.headers.get("origin", "")
         host = socket.headers.get("host", "")
         scheme = "https" if socket.url.scheme == "wss" else "http"
-        if (
-            not secure_socket(socket)
-            or origin != f"{scheme}://{host}"
-            or urlsplit(origin).netloc != host
-            or not self.authorize_phone(socket)
-        ):
-            await close(socket, 1008)
+        if not secure_socket(socket):
+            await close(socket, 1008, "Live control needs HTTPS")
+            return
+        if not origin_allowed(origin, f"{scheme}://{host}"):
+            await close(socket, 1008, "Origin not allowed")
+            return
+        if not self.authorize_phone(socket):
+            await close(socket, 1008, "Sign in again to control a computer")
             return
         agent = self.agents.get(device_id)
         if not agent or agent.controller:

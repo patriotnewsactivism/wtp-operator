@@ -13,12 +13,13 @@ from wtp_operator.desktop_control import DesktopCommands, Step, plan_steps
 from wtp_operator.remote.hub import create_app
 
 
-def test_desktop_is_paired_same_origin_and_single_controller(tmp_path):
+@pytest.mark.parametrize(("target", "platform"), [("windows", "windows"), ("linux-mint", "linux"), ("mac-mini", "darwin")])
+def test_desktop_is_paired_same_origin_and_single_controller(tmp_path, target, platform):
     origin = {"origin": "https://testserver"}
     with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as client:
         assert client.post("/api/setup", json={"pin": "900123"}).is_success
-        code = client.post("/api/pairings", json={"name": "Studio PC", "target": "windows"}).json()["code"]
-        pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC"}).json()
+        code = client.post("/api/pairings", json={"name": "Studio PC", "target": target}).json()["code"]
+        pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC", "platform": platform}).json()
         device_id = pairing["device_id"]
         agent_headers = {"authorization": f"Bearer {pairing['token']}"}
         live = f"wss://testserver/api/live/{device_id}"
@@ -60,6 +61,41 @@ def test_desktop_is_paired_same_origin_and_single_controller(tmp_path):
     with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as client:
         assert client.post("/api/login", json={"pin": "900123"}).is_success
         assert client.get("/api/overview").json()["devices"] == []
+
+
+def test_public_origin_from_a_tls_proxy_can_control_the_desk(tmp_path, monkeypatch):
+    monkeypatch.setenv("WTP_REMOTE_PUBLIC_ORIGIN", "https://desk.example")
+    with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as client:
+        assert client.post("/api/setup", json={"pin": "900123"}).is_success
+        code = client.post("/api/pairings", json={"name": "Studio PC", "target": "windows"}).json()["code"]
+        pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC", "platform": "windows"}).json()
+        live = f"wss://testserver/api/live/{pairing['device_id']}"
+
+        # The proxy rewrites Host, so the page's own public address is accepted...
+        with client.websocket_connect(live, headers={"origin": "https://desk.example"}) as phone:
+            assert phone.receive()["code"] == 1013
+        # ...and every other origin is still refused.
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(live, headers={"origin": "https://another.example"}):
+                pytest.fail("Cross-origin controller accepted")
+
+
+def test_plain_socket_needs_the_proxy_to_terminate_tls(tmp_path, monkeypatch):
+    monkeypatch.setenv("WTP_REMOTE_PUBLIC_ORIGIN", "https://desk.example")
+    monkeypatch.delenv("WTP_REMOTE_TRUST_PROXY", raising=False)
+    with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="http://testserver") as client:
+        assert client.post("/api/setup", json={"pin": "900123"}).is_success
+        code = client.post("/api/pairings", json={"name": "Studio PC", "target": "windows"}).json()["code"]
+        pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC", "platform": "windows"}).json()
+        live = f"ws://testserver/api/live/{pairing['device_id']}"
+
+        # Plain ws is refused until the desk is told a TLS proxy sits in front of it.
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(live, headers={"origin": "https://desk.example"}):
+                pytest.fail("Plain socket accepted")
+        monkeypatch.setenv("WTP_REMOTE_TRUST_PROXY", "1")
+        with client.websocket_connect(live, headers={"origin": "https://desk.example"}) as phone:
+            assert phone.receive()["code"] == 1013
 
 
 def test_plan_validates_all_steps_and_preserves_quoted_dictation():

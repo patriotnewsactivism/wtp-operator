@@ -25,6 +25,20 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
   so the hub can never ask for anything `desktop_actions.run_action` would refuse.
 - Agent tokens are per-computer bearer tokens (hashed at rest); the phone uses an
   HMAC-signed, HttpOnly session cookie.
+- Preset info is stored once in the hub's `settings` table and fetched by an agent at
+  session start (`GET /api/agent/profile`). `remote/intents.py` parses plain-language
+  desktop steps; `remote/operator.py` executes them on any desktop adapter. A sentence
+  that is not an intent raises `NotAnIntent`, which falls back to the existing command
+  runner (Windows `DesktopCommands`, or the fixed catalog on Linux/macOS).
+- Captcha OCR is optional: `read_captcha` needs Pillow, `pytesseract` and the Tesseract
+  binary. Without them it returns nothing and the operator is told to dictate the
+  characters; the Linux test image has no Pillow, so that path is not exercised there.
+- The live desktop WebSocket needs three things. `WTP_REMOTE_DESKTOP=1` mounts the relay
+  routes at all. A secure socket: `wss`, loopback, or `WTP_REMOTE_TRUST_PROXY=1` when a TLS
+  proxy forwards plain `ws` (the Base44 preview proxy does not pass the TLS scheme). And, for
+  the phone, an `Origin` equal to `Host` — or to `WTP_REMOTE_PUBLIC_ORIGIN`, the exact public
+  address, when a proxy rewrites `Host`. The sandbox compose sets all three; without them
+  **Control desktop** connects and then drops.
 
 ## Checking the app
 

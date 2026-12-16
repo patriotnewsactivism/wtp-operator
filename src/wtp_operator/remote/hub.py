@@ -1,4 +1,5 @@
 """The remote desk hub: the phone UI plus the API your computers poll."""
+
 from __future__ import annotations
 
 import asyncio
@@ -17,8 +18,8 @@ from pydantic import BaseModel, Field
 
 from wtp_operator.remote import actions as catalog
 from wtp_operator.remote import profile as presets
-from wtp_operator.remote.live import LiveRelay
 from wtp_operator.remote.integrations import install_integrations, integration_authorized
+from wtp_operator.remote.live import LiveRelay
 from wtp_operator.remote.security import (
     hash_pin,
     hash_token,
@@ -74,30 +75,37 @@ class ProfileBody(BaseModel):
 
 # --- app factory --------------------------------------------------------
 def create_app(
-    data_dir: Path | str | None = None, demo: bool | None = None, desktop: bool | None = None,
+    data_dir: Path | str | None = None,
+    demo: bool | None = None,
+    desktop: bool | None = None,
 ) -> FastAPI:
-    if data_dir is None:
-        data_dir = DEFAULT_DATA_DIR
+    use_database = data_dir is None
     if demo is None:
         demo = (
-            os.environ.get("WTP_REMOTE_DEMO") == "1"
-            or os.environ.get("BASE44_PREVIEW_MODE") == "1"
+            os.environ.get("WTP_REMOTE_DEMO") == "1" or os.environ.get("BASE44_PREVIEW_MODE") == "1"
         )
-    store = Store(Path(data_dir) / "remote-desk.sqlite3")
-    store.init()
+    database_url = os.environ.get("DATABASE_URL") if use_database else None
+    if database_url:
+        store = Store(database_url=database_url)
+    else:
+        if use_database and os.environ.get("VERCEL") == "1":
+            raise RuntimeError("DATABASE_URL is required to persist the remote desk on Vercel")
+        local_data_dir = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
+        store = Store(local_data_dir / "remote-desk.sqlite3")
     if desktop is None:
         desktop = os.environ.get("WTP_REMOTE_DESKTOP") == "1"
     setup_owner = os.environ.get("WTP_REMOTE_SETUP_LOGIN")
-    if not store.get_setting("session_key"):
-        store.init_setting("session_key", secrets.token_hex(32))
-    signing_key = store.get_setting("session_key").encode("utf-8")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        await store.init()
+        await store.init_setting("session_key", secrets.token_hex(32))
+        app.state.signing_key = (await store.get_setting("session_key")).encode("utf-8")
+        await store.interrupt_running_jobs()
         tasks: list[asyncio.Task] = []
         tasks.append(asyncio.create_task(app.state.expire_integrations()))
         if app.state.demo:
-            _seed_demo_device(app.state.store)
+            await _seed_demo_device(app.state.store)
             tasks.append(asyncio.create_task(_demo_loop(app.state.store)))
         try:
             yield
@@ -107,6 +115,7 @@ def create_app(
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            await store.close()
 
     app = FastAPI(title="WTP Remote Desk", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.store = store
@@ -117,10 +126,10 @@ def create_app(
 
     # --- auth helpers ---------------------------------------------------
     def session_key() -> bytes:
-        return signing_key
+        return app.state.signing_key
 
-    def is_configured() -> bool:
-        return store.get_setting("pin_hash") is not None
+    async def is_configured() -> bool:
+        return await store.get_setting("pin_hash") is not None
 
     def phone(request: Request) -> bool:
         # The cookie is only valid if it is signed with this desk's session key
@@ -156,11 +165,11 @@ def create_app(
             path="/",
         )
 
-    def agent_device(request: Request) -> dict:
+    async def agent_device(request: Request) -> dict:
         header = request.headers.get("authorization", "")
         if not header.lower().startswith("bearer "):
             raise HTTPException(status_code=401, detail="Missing device token")
-        device = store.device_by_token(hash_token(header[7:].strip()))
+        device = await store.device_by_token(hash_token(header[7:].strip()))
         if device is None:
             raise HTTPException(status_code=401, detail="Unknown device token")
         return device
@@ -174,28 +183,30 @@ def create_app(
         return FileResponse(WEB_DIR / "index.html")
 
     @app.get("/api/session")
-    def session(request: Request) -> dict:
+    async def session(request: Request) -> dict:
         return {
-            "configured": is_configured(),
+            "configured": await is_configured(),
             "authenticated": phone(request),
             "demo": app.state.demo,
         }
 
     @app.post("/api/setup")
-    def setup(body: PinBody, request: Request, response: Response) -> dict:
-        if is_configured():
+    async def setup(body: PinBody, request: Request, response: Response) -> dict:
+        if await is_configured():
             raise HTTPException(status_code=409, detail="This desk is already claimed")
         if setup_owner and request.headers.get("tailscale-user-login") != setup_owner:
-            raise HTTPException(status_code=403, detail="Claim this desk from the owner's private connection")
+            raise HTTPException(
+                status_code=403, detail="Claim this desk from the owner's private connection"
+            )
         throttle(request)
-        if not store.init_setting("pin_hash", hash_pin(body.pin)):
+        if not await store.init_setting("pin_hash", hash_pin(body.pin)):
             raise HTTPException(status_code=409, detail="This desk is already claimed")
         set_session(response, request)
         return {"ok": True}
 
     @app.post("/api/login")
-    def login(body: PinBody, request: Request, response: Response) -> dict:
-        stored = store.get_setting("pin_hash")
+    async def login(body: PinBody, request: Request, response: Response) -> dict:
+        stored = await store.get_setting("pin_hash")
         if stored is None:
             raise HTTPException(status_code=409, detail="Finish setup first")
         throttle(request)
@@ -213,23 +224,23 @@ def create_app(
 
     # --- phone API ------------------------------------------------------
     @app.get("/api/profile", dependencies=[Depends(require_phone)])
-    def get_profile() -> dict:
-        return {"fields": store.get_profile()}
+    async def get_profile() -> dict:
+        return {"fields": await store.get_profile()}
 
     @app.put("/api/profile", dependencies=[Depends(require_phone)])
-    def put_profile(body: ProfileBody) -> dict:
+    async def put_profile(body: ProfileBody) -> dict:
         try:
             fields = presets.clean(body.fields)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        store.set_profile(fields)
+        await store.set_profile(fields)
         return {"ok": True, "fields": fields}
 
     @app.get("/api/overview", dependencies=[Depends(require_phone)])
-    def overview() -> dict:
-        store.expire_stale()
+    async def overview() -> dict:
+        await store.expire_stale()
         devices = []
-        for device in store.list_devices():
+        for device in await store.list_devices():
             last = device.get("last_seen")
             age = _age_seconds(last)
             online = age is not None and age < ONLINE_WINDOW
@@ -252,15 +263,16 @@ def create_app(
                 "device_id": command["device_id"],
                 "device_name": command.get("device_name") or "Removed computer",
                 "action": command["action"],
-                "label": catalog.ALL_ACTIONS.get(command["action"], catalog.RemoteAction(
-                    command["action"], command["action"])).label,
+                "label": catalog.ALL_ACTIONS.get(
+                    command["action"], catalog.RemoteAction(command["action"], command["action"])
+                ).label,
                 "draft_id": command["draft_id"],
                 "status": command["status"],
                 "detail": command["detail"],
                 "created_at": command["created_at"],
                 "updated_at": command["updated_at"],
             }
-            for command in store.recent_commands()
+            for command in await store.recent_commands()
         ]
         return {
             "devices": devices,
@@ -269,38 +281,39 @@ def create_app(
         }
 
     @app.post("/api/commands", dependencies=[Depends(require_phone)])
-    def send_command(body: CommandBody) -> dict:
-        device = store.get_device(body.device_id)
+    async def send_command(body: CommandBody) -> dict:
+        device = await store.get_device(body.device_id)
         if device is None:
             raise HTTPException(status_code=404, detail="That computer is not paired")
         try:
             catalog.build_request(device["target"], body.action, body.draft_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        command = store.create_command(device["id"], body.action, body.draft_id)
+        command = await store.create_command(device["id"], body.action, body.draft_id)
         return {"ok": True, "command": command}
 
     @app.post("/api/pairings", dependencies=[Depends(require_phone)])
-    def create_pairing(body: PairingBody) -> dict:
+    async def create_pairing(body: PairingBody) -> dict:
         if body.target not in catalog.TARGET_LABELS:
             raise HTTPException(status_code=400, detail="Unknown computer type")
         code = new_pairing_code()
-        store.create_pairing(hash_token(code), body.name, body.target)
+        await store.create_pairing(hash_token(code), body.name, body.target)
         return {"ok": True, "code": code, "expires_in": 900, "target": body.target}
 
     @app.delete("/api/devices/{device_id}", dependencies=[Depends(require_phone)])
     async def remove_device(device_id: str) -> dict:
-        if store.get_device(device_id) is None:
+        if await store.get_device(device_id) is None:
             raise HTTPException(status_code=404, detail="That computer is not paired")
-        store.remove_device(device_id)
+        await store.remove_device(device_id)
         if live:
             await live.remove(device_id)
         return {"ok": True}
 
     # --- computer (agent) API -------------------------------------------
     @app.post("/api/agent/register")
-    def register(body: RegisterBody, request: Request) -> JSONResponse:
+    async def register(body: RegisterBody, request: Request) -> JSONResponse:
         throttle(request)
+
         def matching_platform(target):
             expected = catalog.DESKTOP_PLATFORMS.get(target)
             platform = {"win32": "windows"}.get(expected, expected)
@@ -308,16 +321,19 @@ def create_app(
                 return body.platform == platform
             return expected is None or body.platform in {"unknown", platform}
 
-        pairing = store.consume_pairing(
+        pairing = await store.consume_pairing(
             hash_token(body.code.strip().upper()), allow_target=matching_platform
         )
         if pairing is None:
-            raise HTTPException(status_code=401, detail="Pairing code is invalid, expired, or for a different operating system")
+            raise HTTPException(
+                status_code=401,
+                detail="Pairing code is invalid, expired, or for a different operating system",
+            )
         token = new_token()
-        device = store.add_device(pairing["name"], pairing["target"], hash_token(token))
-        for existing in store.list_devices():
+        device = await store.add_device(pairing["name"], pairing["target"], hash_token(token))
+        for existing in await store.list_devices():
             if existing["demo"]:
-                store.remove_device(existing["id"])
+                await store.remove_device(existing["id"])
         return JSONResponse(
             {
                 "device_id": device["id"],
@@ -328,17 +344,17 @@ def create_app(
         )
 
     @app.get("/api/agent/profile")
-    def agent_profile(device: dict = Depends(agent_device)) -> dict:
+    async def agent_profile(device: dict = Depends(agent_device)) -> dict:
         if device["target"] not in catalog.DESKTOP_PLATFORMS:
             raise HTTPException(status_code=403, detail="Preset info is only for paired desktops")
-        return {"fields": store.get_profile()}
+        return {"fields": await store.get_profile()}
 
     @app.post("/api/agent/poll")
-    def poll(request: Request, device: dict = Depends(agent_device)) -> dict:
-        store.touch_device(device["id"])
-        pending = store.pending_commands(device["id"])
+    async def poll(request: Request, device: dict = Depends(agent_device)) -> dict:
+        await store.touch_device(device["id"])
+        pending = await store.pending_commands(device["id"])
         for command in pending:
-            store.mark_delivered(command["id"])
+            await store.mark_delivered(command["id"])
         return {
             "commands": [
                 {
@@ -351,13 +367,13 @@ def create_app(
         }
 
     @app.post("/api/agent/report")
-    def report(body: ReportBody, device: dict = Depends(agent_device)) -> dict:
-        command = store.get_command(body.command_id)
+    async def report(body: ReportBody, device: dict = Depends(agent_device)) -> dict:
+        command = await store.get_command(body.command_id)
         if command is None or command["device_id"] != device["id"]:
             raise HTTPException(status_code=404, detail="Unknown command")
         if body.status not in ("done", "failed"):
             raise HTTPException(status_code=400, detail="Unsupported result")
-        store.finish_command(command["id"], body.status, body.detail)
+        await store.finish_command(command["id"], body.status, body.detail)
         return {"ok": True}
 
     return app
@@ -375,24 +391,22 @@ def _age_seconds(stamp: str | None) -> float | None:
     return (datetime.now(UTC) - seen).total_seconds()
 
 
-def _seed_demo_device(store: Store) -> None:
+async def _seed_demo_device(store: Store) -> None:
     """Stand-in computer for a desk nobody has paired yet."""
-    if not store.list_devices():
-        store.add_device(
-            "Studio PC (demo)", "windows", hash_token(new_token()), demo=True
-        )
+    if not await store.list_devices():
+        await store.add_device("Studio PC (demo)", "windows", hash_token(new_token()), demo=True)
 
 
 async def _demo_loop(store: Store) -> None:
     """Answer commands for the built-in demo computer so the desk is usable at once."""
     while True:
         await asyncio.sleep(2)
-        device = store.demo_device()
+        device = await store.demo_device()
         if device is None:
             continue
-        store.touch_device(device["id"])
-        for command in store.pending_commands(device["id"]):
-            store.mark_delivered(command["id"])
+        await store.touch_device(device["id"])
+        for command in await store.pending_commands(device["id"]):
+            await store.mark_delivered(command["id"])
             await asyncio.sleep(1.2)
             try:
                 status, detail = catalog.simulate_execution(
@@ -400,7 +414,7 @@ async def _demo_loop(store: Store) -> None:
                 )
             except ValueError as exc:
                 status, detail = "failed", str(exc)
-            store.finish_command(command["id"], status, detail)
+            await store.finish_command(command["id"], status, detail)
 
 
 app = create_app()

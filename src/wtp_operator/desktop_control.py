@@ -87,6 +87,8 @@ def _parse_step(part: str) -> Step:
         return Step("fill field", field[1], field[2])
     if button := re.fullmatch(r'click (?:button )?"([^"]+)" and verify "([^"]+)"', part, re.I):
         return Step("click and verify", button[1], button[2])
+    if normalized in ("premiere status", "check premiere", "check premiere status"):
+        return Step("premiere status")
     if normalized in OBS_CUES:
         return Step("obs", OBS_CUES[normalized].value)
     if normalized.startswith("preview scene ") and part[14:].strip('" '):
@@ -167,6 +169,11 @@ class DesktopCommands:
 
     async def _step(self, step: Step, progress, approve, restore_focus) -> str:
         kind, value = step.kind, step.value
+        if kind == "premiere status":
+            if self.remote:
+                return "Check Premiere status from the local WTP Operator desktop."
+            from wtp_operator.premiere_status import check_status
+            return await asyncio.to_thread(check_status)
         if kind in ("beta", "note"):
             from wtp_operator import beta
 

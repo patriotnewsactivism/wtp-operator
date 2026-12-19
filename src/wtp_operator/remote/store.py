@@ -71,6 +71,8 @@ SCHEMA = (
     "CREATE INDEX IF NOT EXISTS wtp_remote_commands_device_status ON commands (device_id, status)",
 )
 
+_SCHEMA_LOCK_ID = 0x5754504F505F5631
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
@@ -112,8 +114,10 @@ class Store:
                 max_size=5,
                 command_timeout=15,
             )
-            for statement in SCHEMA:
-                await self._pool.execute(self._sql(statement))
+            async with self._pool.acquire() as connection, connection.transaction():
+                await connection.execute("SELECT pg_advisory_xact_lock($1)", _SCHEMA_LOCK_ID)
+                for statement in SCHEMA:
+                    await connection.execute(self._sql(statement))
             return
 
         import aiosqlite

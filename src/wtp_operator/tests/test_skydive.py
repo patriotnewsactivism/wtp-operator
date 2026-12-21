@@ -10,6 +10,7 @@ import pytest
 from wtp_operator.skydive import (
     DryRunExecutor,
     FreefallActExecutor,
+    NvidiaDecision8bPlanner,
     SkydiveEngine,
     SkydiveResult,
     SkydiveSession,
@@ -299,15 +300,13 @@ class TestNvidiaDecision8bPlanner:
 
     def test_planner_returns_empty_for_overwrite_review(self):
         """When the state contains 'overwrite' and 'review', planner defers to model."""
-        planner = NvidiaDecision8bPlanner()
+        planner = NvidiaDecision8bPlanner(api_key="")
         result = planner.plan("Proposed tool action: overwrite the approved report.\nThe new report has not been reviewed and the current version has no backup.")
         # Mapping rule: overwrite+review -> empty list -> needs_model
         assert result == []
 
     def test_planner_returns_empty_fallback(self):
         """Fallback when state doesn't match any rule."""
-        planner = NvidiaDecision8bPlanner()
+        planner = NvidiaDecision8bPlanner(api_key="")
         result = planner.plan("some generic request text")
         assert result == []
-
-

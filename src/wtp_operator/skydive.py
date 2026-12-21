@@ -399,25 +399,27 @@ class NvidiaDecision8bPlanner:
     planner maps the ``state`` into freefall command lines or an empty list when
     the model should defer to the planner (``needs_model``).
 
-    The API key and endpoint are those you already use from curl:
-
-        --header "Authorization: Bearer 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"
-        --url https://integrate.api.nvidia.com/v1/systemone
+    Set NVIDIA_API_KEY to enable the API call. Without a key, planning defers.
     """
 
     def __init__(
         self,
-        api_key: str = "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",
+        api_key: str | None = None,
         endpoint: str = "https://integrate.api.nvidia.com/v1/systemone",
         model: str = "nvidia/nemotron-3.5-decision-8b",
     ) -> None:
-        self.api_key = api_key
+        import os
+
+        self.api_key = api_key if api_key is not None else os.environ.get("NVIDIA_API_KEY", "")
         self.endpoint = endpoint
         self.model = model
 
     def plan(self, request: str, frame: Any | None = None) -> list[str]:
         """Call Decision 8B and map its output to freefall command lines."""
-        import json, requests
+        if not self.api_key:
+            return []
+
+        import httpx
 
         payload = {
             "model": self.model,
@@ -427,7 +429,7 @@ class NvidiaDecision8bPlanner:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        resp = requests.post(self.endpoint, headers=headers, json=payload, timeout=30)
+        resp = httpx.post(self.endpoint, headers=headers, json=payload, timeout=30)
         resp.raise_for_status()
         data = resp.json()
 

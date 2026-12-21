@@ -31,11 +31,11 @@ dependencies = [
     "uvicorn[standard]>=0.29.0",
     "asyncpg>=0.30.0",
     "aiosqlite>=0.20.0",
-    "pillow>=10.4; sys_platform == 'win32'"
+    "pillow>=10.4; sys_platform == 'win32'",
+    "psutil>=6.1; sys_platform == 'win32'",
+    "sounddevice>=0.5.5; sys_platform == 'win32'",
+    "playwright>=1.43.0; sys_platform == 'win32'"
 ]
-psutil>=6.1; sys_platform == 'win32'
-sounddevice>=0.5.5; sys_platform == 'win32'
-playwright>=1.43.0; sys_platform == 'win32'
 
 [project.optional-dependencies]
 desktop = [

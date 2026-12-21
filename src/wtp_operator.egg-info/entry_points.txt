@@ -1,4 +1,6 @@
 [console_scripts]
 wtp-benchmark = wtp_operator.benchmarks.runner:main
-wtp-demo = wtp_operator.demo:run_demo
+wtp-demo = wtp_operator.demo:main
 wtp-operator = wtp_operator.cli:main
+wtp-remote = wtp_operator.remote.hub:main
+wtp-remote-agent = wtp_operator.remote.agent:main

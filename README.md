@@ -16,6 +16,50 @@ A standalone Windows application for studio automation with OBS WebSocket v5 int
 - **Benchmark Suite**: 20 reproducible tasks with success metrics
 - **Safety First**: Dry-run by default, no Program changes, no unauthorized side effects
 
+## Skydive Mode (freefall engine)
+
+WTP Operator embeds [freefall](https://github.com/walidboulanouar/freefall)
+(MIT, vendored under `src/freefall`), the open-source engine behind OpenAI
+Skydive, so it can behave like Skydive: a spoken or typed request is answered
+by an instant no-model command or handed to the planner, and the actions run
+one line at a time as they are produced.
+
+```bash
+# Instant commands run with no model and no network (dry-run by default)
+wtp-operator skydive "scroll down"
+wtp-operator skydive "type hello world"
+wtp-operator skydive --interactive
+
+# Anything the instant matcher does not recognise is reported for the planner
+wtp-operator skydive "summarize my inbox"        # -> needs model
+
+# Live execution injects real mouse/keyboard (Windows/macOS + the skydive extra)
+pip install -e ".[skydive]"
+wtp-operator skydive --live "scroll down"
+```
+
+What is wired today:
+
+- **Instant commands** (`wtp_operator/skydive.py`) — `scroll`, `type`, `open`,
+  `press`, `zoom`, `click`, and the `again` / `a little more` repeat window,
+  matched in about a millisecond with no model (`SkydiveEngine`).
+- **Streaming execution** — multi-line plans run one command per line as they
+  arrive; an interrupt (Esc twice, or touching mouse/keyboard) stops the run
+  between commands, never mid-action (`StreamRunner`).
+- **Live executor** — freefall's act pipeline with the Esc-twice killswitch and
+  held-key release (`FreefallActExecutor`). Dry-run on any OS; injects input on
+  Windows (`WindowsBackend`) and macOS (`QuartzBackend`).
+- **Change-gated screen capture** (`wtp_operator/skydive_capture.py`) — freefall's
+  capture stack; a still screen produces no new frame, so the planner is only
+  invoked when something changed (`ScreenCapture`). Needs the `skydive` extra.
+- **Skydive session** (`SkydiveSession`) — ties capture + instant commands +
+  streaming + executor into one loop, with a pluggable `Planner` hook for the
+  `needs_model` path.
+
+Still to wire for full Skydive parity: a concrete planner that emits freefall
+command lines for the `needs_model` path (needs a model endpoint), microphone
+input, and on-screen annotations.
+
 ## Quick Start (Windows)
 
 ### Option 1: Batch Launcher (Easiest)

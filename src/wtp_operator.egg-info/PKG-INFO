@@ -23,6 +23,8 @@ Requires-Dist: loguru>=0.7.2
 Requires-Dist: httpx>=0.27.0
 Requires-Dist: websockets>=12.0
 Requires-Dist: python-dotenv>=1.0.1
+Requires-Dist: fastapi>=0.110.0
+Requires-Dist: uvicorn[standard]>=0.29.0
 Provides-Extra: dev
 Requires-Dist: pytest>=8.2.0; extra == "dev"
 Requires-Dist: pytest-asyncio>=0.23.0; extra == "dev"
@@ -36,6 +38,12 @@ Provides-Extra: voice
 Requires-Dist: whisper-cpp-python>=1.0.0; extra == "voice"
 Requires-Dist: sounddevice>=0.4.6; extra == "voice"
 Requires-Dist: numpy>=1.26.0; extra == "voice"
+Provides-Extra: skydive
+Requires-Dist: mss>=10.0.0; extra == "skydive"
+Requires-Dist: pillow>=10.0.0; extra == "skydive"
+Requires-Dist: msgpack>=1.0.0; extra == "skydive"
+Requires-Dist: mcp>=1.0.0; extra == "skydive"
+Requires-Dist: pywin32>=306; sys_platform == "win32" and extra == "skydive"
 Dynamic: license-file
 
 # WTP Operator
@@ -55,6 +63,50 @@ A standalone Windows application for studio automation with OBS WebSocket v5 int
 - **Tkinter GUI**: Typed command box, push-to-talk, current target, proposed action, result, Undo, Stop
 - **Benchmark Suite**: 20 reproducible tasks with success metrics
 - **Safety First**: Dry-run by default, no Program changes, no unauthorized side effects
+
+## Skydive Mode (freefall engine)
+
+WTP Operator embeds [freefall](https://github.com/walidboulanouar/freefall)
+(MIT, vendored under `src/freefall`), the open-source engine behind OpenAI
+Skydive, so it can behave like Skydive: a spoken or typed request is answered
+by an instant no-model command or handed to the planner, and the actions run
+one line at a time as they are produced.
+
+```bash
+# Instant commands run with no model and no network (dry-run by default)
+wtp-operator skydive "scroll down"
+wtp-operator skydive "type hello world"
+wtp-operator skydive --interactive
+
+# Anything the instant matcher does not recognise is reported for the planner
+wtp-operator skydive "summarize my inbox"        # -> needs model
+
+# Live execution injects real mouse/keyboard (Windows/macOS + the skydive extra)
+pip install -e ".[skydive]"
+wtp-operator skydive --live "scroll down"
+```
+
+What is wired today:
+
+- **Instant commands** (`wtp_operator/skydive.py`) — `scroll`, `type`, `open`,
+  `press`, `zoom`, `click`, and the `again` / `a little more` repeat window,
+  matched in about a millisecond with no model (`SkydiveEngine`).
+- **Streaming execution** — multi-line plans run one command per line as they
+  arrive; an interrupt (Esc twice, or touching mouse/keyboard) stops the run
+  between commands, never mid-action (`StreamRunner`).
+- **Live executor** — freefall's act pipeline with the Esc-twice killswitch and
+  held-key release (`FreefallActExecutor`). Dry-run on any OS; injects input on
+  Windows (`WindowsBackend`) and macOS (`QuartzBackend`).
+- **Change-gated screen capture** (`wtp_operator/skydive_capture.py`) — freefall's
+  capture stack; a still screen produces no new frame, so the planner is only
+  invoked when something changed (`ScreenCapture`). Needs the `skydive` extra.
+- **Skydive session** (`SkydiveSession`) — ties capture + instant commands +
+  streaming + executor into one loop, with a pluggable `Planner` hook for the
+  `needs_model` path.
+
+Still to wire for full Skydive parity: a concrete planner that emits freefall
+command lines for the `needs_model` path (needs a model endpoint), microphone
+input, and on-screen annotations.
 
 ## Quick Start (Windows)
 
@@ -298,7 +350,52 @@ pip uninstall wtp-operator
 - **Dry-Run Default**: No real actions unless explicitly disabled
 - **No Secrets in Logs**: Audit log redacted, config uses env vars
 
+## Remote Desk (control your computers from your phone)
+
+`wtp-remote` is a small web desk you open on your phone. Each computer runs
+`wtp-remote-agent`, which polls the desk and carries out the action you tapped — through the
+same validated runner (`desktop_actions.run_action`) the local CLI already uses.
+
+```bash
+# 1. Run the desk on the machine that stays online (or the studio server)
+wtp-remote                                  # http://<that-machine>:3000
+
+# 2. On your phone: open the address, claim the desk with a PIN you choose,
+#    then tap "Pair a computer" for a one-time code.
+
+# 3. On the computer you want to steer
+wtp-remote-agent --hub https://desk.example.com --code ABCD-2345 --name "Studio PC"
+```
+
+On Windows the same thing is one command from the repo, which sets up the venv and the agent
+for you: `.\scripts\pair_remote_agent.ps1 -Hub https://desk.example.com -Code ABCD-2345`
+
+The computer type you pick while pairing decides what it accepts (the same table as the
+Atlas handoff below): servers only report `system.status`; the Windows PC can open the draft
+list, a single draft by post ID, and DaVinci Resolve; the Mac mini can also open Final Cut
+Pro. The agent saves its pairing to `~/.wtp-remote/agent.json`; `--once` runs a single poll.
+
+**Safety:** the desk can only ever request actions from that fixed catalog, every computer
+holds its own revocable token (stored hashed), the phone unlocks with a PIN stored
+PBKDF2-hashed, and each request shows up in the desk's activity log.
+
+**Before you expose it to the internet:** put it behind HTTPS (reverse proxy or Tailscale),
+claim it right after the first start, and use a long PIN.
+
 ## Development
+
+### Atlas device handoff
+
+`python -m wtp_operator.desktop_actions` accepts one JSON action on standard input and returns one JSON result. The Atlas integration should send local app actions to the selected computer's runner. No listener is started by this command.
+
+| Target | Available actions |
+| --- | --- |
+| `windows` | `system.status`, `news.drafts.open`, `news.draft.open`, `editor.resolve.open` |
+| `mac-mini` | `system.status`, `news.drafts.open`, `news.draft.open`, `editor.resolve.open`, `editor.final_cut.open` |
+| `hermes-contabo` | `system.status` over the existing SSH alias |
+| `vast-production` | `system.status` verifies assigned instance `61836213` and its RTX 4090 |
+
+Example request: `{"target":"windows","action":"news.draft.open","draft_id":42}`. The draft ID comes from WordPress. `launch_requested` means the operating system accepted the launch, which can still lead to a login screen. The runner exposes no purchase, publish, or render command. The live Atlas Desk tab still needs an authenticated integration that routes these actions to each device.
 
 ### Run Tests
 ```bash

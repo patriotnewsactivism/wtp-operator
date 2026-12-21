@@ -116,6 +116,85 @@ async def _interactive_loop(op: WTPOperator):
 
 
 @cli.command()
+@click.argument("request", required=False)
+@click.option("--interactive", "-i", is_flag=True, help="Interactive skydive loop")
+@click.option("--platform", "target_platform", default=None, help="Shortcut OS: windows/macos/linux (default: detect)")
+@click.option("--app", default=None, help="Target app name; enables browser-only shortcuts (find/back/reload/new tab)")
+@click.option("--width", default=1920, show_default=True, help="Frame width in pixels")
+@click.option("--height", default=1080, show_default=True, help="Frame height in pixels")
+@click.option("--live", is_flag=True, help="Execute instant commands for real (requires the skydive extra + a screen/act backend)")
+@click.pass_context
+def skydive(ctx, request, interactive, target_platform, app, width, height, live):
+    """Skydive mode: instant voice/screen commands via the freefall engine.
+
+    Instant commands ("scroll down", "type hello", "open Firefox", "press
+    control+s", "zoom in", "again") run with no model and no network. Anything
+    else is reported as needing the planner. Dry-run by default; pass --live to
+    execute for real once a capture/act backend is wired.
+    """
+    from wtp_operator.skydive import DryRunExecutor, FreefallActExecutor, SkydiveEngine
+
+    if live:
+        try:
+            executor = FreefallActExecutor(live=True)
+        except Exception as exc:  # no input backend on this OS / extra not installed
+            console.print(Panel.fit(
+                f"[red]Live mode unavailable:[/red] {exc}\n"
+                "Install the skydive extra and run on Windows/macOS, or drop --live "
+                "for a dry run.",
+                title="Skydive",
+            ))
+            return
+    else:
+        executor = DryRunExecutor()
+
+    engine = SkydiveEngine(
+        width=width,
+        height=height,
+        platform=target_platform,
+        app=app,
+        executor=executor,
+    )
+
+    def handle(text: str) -> None:
+        result = engine.process(text)
+        if result.mode == "instant":
+            ran = ", ".join(result.executed) if result.executed else "; ".join(result.lines)
+            tag = "[green]ran[/green]" if live else "[green]instant (dry-run)[/green]"
+            console.print(f"{tag} [bold]{text!r}[/bold] -> {ran}")
+        elif result.mode == "needs_model":
+            console.print(f"[yellow]needs model[/yellow] [bold]{text!r}[/bold] -> send to planner")
+        else:
+            console.print(f"[red]error[/red] [bold]{text!r}[/bold]: {result.error}")
+
+    if request:
+        handle(request)
+    elif interactive:
+        console.print(Panel.fit(
+            "Skydive interactive mode (freefall engine).\n"
+            "Type a request; instant commands run, the rest go to the planner.\n"
+            "Type 'quit' to exit.",
+            title="Skydive",
+        ))
+        while True:
+            try:
+                user_input = console.input("[bold cyan]skydive>[/bold cyan] ").strip()
+            except (KeyboardInterrupt, EOFError):
+                break
+            if not user_input:
+                continue
+            if user_input.lower() in ("quit", "exit", "q"):
+                break
+            handle(user_input)
+    else:
+        console.print(Panel.fit(
+            "No request provided. Use --interactive or pass a request, e.g.\n"
+            "  wtp-operator skydive \"scroll down\"",
+            title="Skydive",
+        ))
+
+
+@cli.command()
 @click.pass_context
 def status(ctx):
     """Show current OBS status."""

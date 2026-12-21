@@ -14,7 +14,7 @@ classifiers = [
     "Intended Audience :: End Users/Desktop",
     "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.13"
 ]
 dependencies = [
     "obs-websocket-py>=1.0.0",
@@ -29,9 +29,23 @@ dependencies = [
     "python-dotenv>=1.0.1",
     "fastapi>=0.110.0",
     "uvicorn[standard]>=0.29.0",
+    "asyncpg>=0.30.0",
+    "aiosqlite>=0.20.0",
+    "pillow>=10.4; sys_platform == 'win32'"
 ]
+psutil>=6.1; sys_platform == 'win32'
+sounddevice>=0.5.5; sys_platform == 'win32'
+playwright>=1.43.0; sys_platform == 'win32'
 
 [project.optional-dependencies]
+desktop = [
+    "pillow>=10.4; sys_platform == 'linux'",
+    "python-xlib>=0.33; sys_platform == 'linux'",
+    "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-ScreenCaptureKit>=10; sys_platform == 'darwin'",
+    "pytesseract>=0.3.10"
+]
 dev = [
     "pytest>=8.2.0",
     "pytest-asyncio>=0.23.0",
@@ -40,12 +54,12 @@ dev = [
     "mypy>=1.10.0",
     "playwright>=1.43.0",
     "pywinauto>=0.6.8",
-    "pytest-mock>=3.14.0",
+    "pytest-mock>=3.14.0"
 ]
 voice = [
-    "whisper-cpp-python>=1.0.0",
+    "whisper-cpp-python>=0.2.0",
     "sounddevice>=0.4.6",
-    "numpy>=1.26.0",
+    "numpy>=1.26.0"
 ]
 # Full Skydive behaviour (vendored freefall engine): screen capture, image
 # handling, the pointer lane, and the MCP server. The instant-command and
@@ -56,7 +70,7 @@ skydive = [
     "pillow>=10.0.0",
     "msgpack>=1.0.0",
     "mcp>=1.0.0",
-    "pywin32>=306; sys_platform == 'win32'",
+    "pywin32>=306; sys_platform == 'win32'"
 ]
 
 [project.scripts]
@@ -100,6 +114,16 @@ strict = false
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.vercel]
+# Vercel's FastAPI preset cannot auto-detect the app inside the src/ package, so
+# name it explicitly. app.py puts src/ on sys.path before importing the hub, which
+# the module-path form ("src.wtp_operator.remote.hub:app") would not do.
+entrypoint = "app:app"
+
+[tool.setuptools.package-data]
+"wtp_operator.remote" = ["web/*"]
+"wtp_operator" = ["fixtures/*.html"]
 
 [build-system]
 requires = ["setuptools>=68.0", "wheel"]

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi.testclient import TestClient
 
 from wtp_operator.remote import actions as catalog
@@ -15,13 +17,29 @@ def claim(client: TestClient, pin: str = "hunter22") -> None:
     assert client.post("/api/setup", json={"pin": pin}).status_code == 200
 
 
+def store_call(path, method: str, *args):
+    async def run():
+        store = Store(path)
+        await store.init()
+        try:
+            return await getattr(store, method)(*args)
+        finally:
+            await store.close()
+
+    return asyncio.run(run())
+
+
 def pair_device(client: TestClient, name: str = "Studio PC", target: str = "windows") -> dict:
     pairing = client.post("/api/pairings", json={"name": name, "target": target})
     assert pairing.status_code == 200
     code = pairing.json()["code"]
     registered = client.post(
         "/api/agent/register",
-        json={"code": code, "name": name, "platform": "windows"},
+        json={
+            "code": code,
+            "name": name,
+            "platform": {"mac-mini": "darwin", "linux-mint": "linux"}.get(target, "windows"),
+        },
     )
     assert registered.status_code == 200, registered.text
     return registered.json()
@@ -38,7 +56,7 @@ def test_setup_login_and_pin_is_stored_hashed(tmp_path):
         session = client.get("/api/session").json()
         assert session["configured"] is True and session["authenticated"] is True
 
-        stored = Store(tmp_path / "remote-desk.sqlite3").get_setting("pin_hash")
+        stored = store_call(tmp_path / "remote-desk.sqlite3", "get_setting", "pin_hash")
         assert stored and "hunter22" not in stored
 
         client.post("/api/logout")
@@ -57,7 +75,9 @@ def test_login_is_rate_limited(tmp_path):
     with make_client(tmp_path) as client:
         claim(client)
         client.post("/api/logout")
-        codes = [client.post("/api/login", json={"pin": "nope-nope"}).status_code for _ in range(11)]
+        codes = [
+            client.post("/api/login", json={"pin": "nope-nope"}).status_code for _ in range(11)
+        ]
         first_lockout = codes.index(429)
         assert first_lockout >= 5
         assert all(code == 429 for code in codes[first_lockout:])
@@ -119,8 +139,15 @@ def test_agent_api_rejects_missing_or_unknown_tokens(tmp_path):
 def test_phone_api_requires_a_session(tmp_path):
     with make_client(tmp_path) as client:
         assert client.get("/api/overview").status_code == 401
-        assert client.post("/api/pairings", json={"name": "x", "target": "windows"}).status_code == 401
-        assert client.post("/api/commands", json={"device_id": "x", "action": "system.status"}).status_code == 401
+        assert (
+            client.post("/api/pairings", json={"name": "x", "target": "windows"}).status_code == 401
+        )
+        assert (
+            client.post(
+                "/api/commands", json={"device_id": "x", "action": "system.status"}
+            ).status_code
+            == 401
+        )
 
 
 def test_a_computer_only_accepts_the_actions_it_was_paired_for(tmp_path):
@@ -169,7 +196,7 @@ def test_unanswered_command_is_reported_as_failed(tmp_path):
             "/api/commands",
             json={"device_id": device["device_id"], "action": "system.status"},
         )
-        Store(tmp_path / "remote-desk.sqlite3").expire_stale(0)
+        store_call(tmp_path / "remote-desk.sqlite3", "expire_stale", 0)
         command = client.get("/api/overview").json()["commands"][0]
         assert command["status"] == "failed"
         assert command["detail"] == "No answer from the computer"
@@ -191,3 +218,34 @@ def test_simulated_results_cover_every_action():
             draft = 7 if key == "news.draft.open" else None
             status, detail = catalog.simulate_execution(target, key, draft)
             assert status == "done" and detail
+
+
+def test_profile_is_saved_for_the_phone_and_delivered_to_the_agent(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        assert client.get("/api/profile").json() == {"fields": {}}
+        saved = client.put(
+            "/api/profile",
+            json={"fields": {"email": " me@example.com ", "phone": "555-0100"}},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["fields"] == {"email": "me@example.com", "phone": "555-0100"}
+        assert client.get("/api/profile").json()["fields"]["phone"] == "555-0100"
+
+        device = pair_device(client)
+        headers = {"Authorization": f"Bearer {device['token']}"}
+        agent = client.get("/api/agent/profile", headers=headers)
+        assert agent.status_code == 200
+        assert agent.json()["fields"]["email"] == "me@example.com"
+
+        server = pair_device(client, name="Hermes", target="hermes-contabo")
+        server_headers = {"Authorization": f"Bearer {server['token']}"}
+        assert client.get("/api/agent/profile", headers=server_headers).status_code == 403
+
+
+def test_profile_rejects_unknown_fields_and_requires_sign_in(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.get("/api/profile").status_code == 401
+        claim(client)
+        assert client.put("/api/profile", json={"fields": {"nope": "x"}}).status_code == 400
+        assert client.put("/api/profile", json={"fields": {"email": "x" * 201}}).status_code == 400

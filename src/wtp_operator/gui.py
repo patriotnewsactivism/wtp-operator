@@ -70,10 +70,12 @@ class WTPGUI:
 
     def __init__(self, root: tk.Tk, *, desktop: bool = False, listen: bool = False, command: str = ""):
         self.root = root
-        self.chrome = None
-        if desktop:
-            from wtp_operator.browser.desktop import ChromeOperator
-            self.chrome = ChromeOperator()
+        self.desktop = None
+        if desktop and sys.platform == "win32":
+            from wtp_operator.desktop_control import DesktopCommands
+
+            self.desktop = DesktopCommands()
+        self.desktop_task = None
         mic = os.environ.get("WTP_OPERATOR_MIC", "").strip()
         self.root.title("WTP Operator - Voice Rehearsal" if mic and get_settings().app.demo_mode else "WTP Operator")
         if desktop:
@@ -125,7 +127,7 @@ class WTPGUI:
         self._bind_keys()
 
         # Initialize operator
-        if self.chrome:
+        if self.desktop:
             self.operator_ready = True
             self._update_status("connected", "Desktop ready")
             self.cmd_entry.focus()
@@ -271,11 +273,14 @@ class WTPGUI:
         self.ptt_indicator.pack(side=tk.LEFT, padx=(0, 8))
         self._draw_mic_icon(False)
 
-        self.voice_btn = ttk.Button(ptt_frame, text="Listen and run" if self.chrome else "Listen", command=self._on_push_to_talk)
+        self.voice_btn = ttk.Button(ptt_frame, text="Listen", command=self._on_push_to_talk)
         self.voice_btn.pack(side=tk.LEFT, padx=(0, 8))
         if sys.platform != "win32":
             self.voice_btn.config(state=tk.DISABLED)
-        ttk.Label(ptt_frame, text="Ctrl+Shift+Space: listen for one cue", foreground=self.colors["muted"]).pack(side=tk.LEFT)
+        ttk.Label(ptt_frame, text="Ctrl+Shift+Space to listen", foreground=self.colors["muted"]).pack(side=tk.LEFT)
+        if self.desktop:
+            self.dictation = tk.BooleanVar()
+            ttk.Checkbutton(ptt_frame, text="Type into previous app", variable=self.dictation).pack(side=tk.RIGHT)
 
     def _make_card(self, parent, title, initial_value):
         """Create a status card."""
@@ -347,35 +352,37 @@ class WTPGUI:
         if not self.operator_ready or self.is_processing:
             return
 
-        command = self.cmd_entry.get().strip()
-        if not command:
+        command = self.cmd_entry.get()
+        if not command.strip():
             return
 
         self.cmd_entry.delete(0, tk.END)
-        self._submit_command(command)
+        self._submit_command(command, literal=bool(self.desktop and self.dictation.get()))
 
-    def _submit_command(self, command: str):
+    def _submit_command(self, command: str, *, literal: bool = False):
         if not self.operator_ready or self.is_processing or self.closing:
             return
         self.is_processing = True
         self.send_btn.config(state=tk.DISABLED)
         self.stop_btn.config(state=tk.NORMAL)
 
-        self._log(f"> {command}", "accent")
+        if not self.desktop:
+            self._log(f"> {command}", "accent")
         self._update_target("Processing...")
         self._update_action("Planning...")
         if self.avatar:
             self.avatar.show("Working")
+        if literal:
+            self.root.iconify()
 
         def cmd_done(future):
             try:
                 result = future.result()
-                if self.chrome:
-                    self._update_target("Chrome")
-                    self._update_action("Scroll to Latest Reporting")
+                if self.desktop:
+                    self._update_target("This PC")
+                    self._update_action("Complete")
                     self._update_result(result)
-                    self._log(f"In view: {result}", "success")
-                    self._speak_status("Latest story in view.")
+                    self._log(result, "success")
                 else:
                     self._handle_result(result)
             except CancelledError:
@@ -391,21 +398,64 @@ class WTPGUI:
                 self.stop_btn.config(state=tk.DISABLED)
                 self._update_undo_button()
 
-        task = self.chrome.execute(command) if self.chrome else self.operator.execute_command(command)
+        task = self._run_desktop(command, literal) if self.desktop else self.operator.execute_command(command)
         self.command_future = self.async_tk.run_coro(task)
         self.command_future.add_done_callback(
             lambda future: self.async_tk.schedule_ui(lambda: cmd_done(future)) if not self.closing else None
         )
 
+    async def _run_desktop(self, command: str, literal: bool) -> str:
+        self.desktop_task = asyncio.current_task()
+
+        async def progress(message):
+            self.async_tk.schedule_ui(lambda: self._update_action(message))
+
+        async def approve(question):
+            loop = asyncio.get_running_loop()
+            answer = loop.create_future()
+
+            def settle(value):
+                if not answer.done():
+                    answer.set_result(value)
+
+            def ask():
+                if not self.closing:
+                    allowed = messagebox.askyesno("Confirm desktop action", question, parent=self.root)
+                    loop.call_soon_threadsafe(settle, allowed)
+
+            self.async_tk.schedule_ui(ask)
+            return await answer
+
+        async def restore_focus(window):
+            self.desktop.desktop.change_window("switch to", window)
+            for _ in range(10):
+                if self.desktop.desktop.foreground() == window:
+                    return
+                await asyncio.sleep(0.1)
+
+        try:
+            if literal:
+                await asyncio.sleep(0.4)
+                self.desktop.desktop.type_text(command)
+                return "Text sent to the active app."
+            return await self.desktop.run(command, progress, approve, restore_focus)
+        finally:
+            self.desktop_task = None
+
     def _stop_execution(self):
         """Stop current execution."""
-        if self.chrome and self.command_future and self.command_future.cancel():
-            self._update_action("Stopped")
+        if self.desktop and self.is_processing:
+            self._update_action("Cancelling…")
+            self.async_tk.loop.call_soon_threadsafe(self._cancel_desktop)
         elif self.operator and self.operator.cancel():
             self._log("Cancellation requested", "warning")
             self._update_action("Cancelling...")
         else:
             self._log("Nothing to cancel", "muted")
+
+    def _cancel_desktop(self):
+        if self.desktop_task:
+            self.desktop_task.cancel()
 
     def _do_undo(self):
         """Perform undo."""
@@ -516,12 +566,12 @@ class WTPGUI:
         self._draw_mic_icon(True)
         mic = os.environ.get("WTP_OPERATOR_MIC", "").strip() or "Windows default mic"
         self._log(f"Listening on {mic}. Speak now.", "info")
-        if self.chrome:
+        if self.desktop:
             self.root.bell()
 
         def worker():
             try:
-                self.voice_results.put((listen_once(desktop=self.chrome is not None), None))
+                self.voice_results.put((listen_once(desktop=self.desktop is not None), None))
             except (RuntimeError, OSError) as exc:
                 self.voice_results.put(("", str(exc)))
             except Exception:
@@ -564,14 +614,10 @@ class WTPGUI:
             if error:
                 self._log(error, "warning")
             elif cue:
-                if self.chrome:
-                    self._submit_command(cue)
-                elif self.cmd_entry.get().strip():
-                    self._log(f"Heard: {cue}. Your typed command was left unchanged.", "info")
-                else:
-                    self.cmd_entry.insert(0, cue)
-                    self.cmd_entry.focus()
-                    self._log(f"Heard: {cue}. Press Enter to run.", "success")
+                self.cmd_entry.delete(0, tk.END)
+                self.cmd_entry.insert(0, cue)
+                self.cmd_entry.focus()
+                self._update_action("Review the transcript and press Enter.")
             else:
                 self._log("No clear cue heard. Try again.", "warning")
         if self.operator_ready and self.operator:
@@ -590,14 +636,19 @@ class WTPGUI:
             self.async_tk.stop_loop()
             self.root.destroy()
 
-        if self.chrome or self.operator:
-            if self.chrome and self.command_future:
-                self.command_future.cancel()
-            task = self.chrome.close() if self.chrome else self.operator.shutdown()
+        if self.desktop or self.operator:
+            task = self._close_desktop() if self.desktop else self.operator.shutdown()
             future = self.async_tk.run_coro(task)
             future.add_done_callback(lambda _: self.async_tk.schedule_ui(finish_shutdown))
         else:
             finish_shutdown()
+
+    async def _close_desktop(self):
+        if self.desktop_task:
+            task = self.desktop_task
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await self.desktop.close()
 
 
 def main():

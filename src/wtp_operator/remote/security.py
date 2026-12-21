@@ -65,8 +65,8 @@ def unsign(key: bytes, value: str | None, max_age: int) -> dict | None:
     if not value or "." not in value:
         return None
     body, _, signature = value.rpartition(".")
-    expected = hmac.new(key, body.encode("ascii"), hashlib.sha256).digest()
     try:
+        expected = hmac.new(key, body.encode("ascii"), hashlib.sha256).digest()
         supplied = _unb64(signature)
     except (ValueError, TypeError):
         return None

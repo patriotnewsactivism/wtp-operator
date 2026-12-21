@@ -154,6 +154,27 @@ class BrowserAdapter:
             logger.error(f"Get text failed: {e}")
             return None
 
+    async def fill_labeled_field(self, label: str, text: str) -> None:
+        """Fill one editable field and read back the resulting value."""
+        if not self._page:
+            raise RuntimeError("Navigate to a page first.")
+        field = self._page.get_by_label(label, exact=True).and_(self._page.locator(
+            "textarea, input[type=text], input:not([type]), input[type=search], input[type=email], input[type=url]"
+        ))
+        await field.fill(text, timeout=5000)
+        if await field.input_value(timeout=2000) != text:
+            raise RuntimeError("The browser did not retain the requested field value.")
+
+    async def click_and_verify(self, label: str, expected_text: str) -> None:
+        """Require the expected visible result to appear after a button click."""
+        if not self._page:
+            raise RuntimeError("Navigate to a page first.")
+        expected = self._page.get_by_text(expected_text, exact=True)
+        if await expected.is_visible():
+            raise RuntimeError("The expected result is already visible.")
+        await self._page.get_by_role("button", name=label, exact=True).click(timeout=5000)
+        await expected.wait_for(state="visible", timeout=5000)
+
     async def screenshot(self, path: str | Path, full_page: bool = False) -> bool:
         """Take screenshot."""
         if not self._page:

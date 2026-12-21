@@ -167,6 +167,7 @@ def _recognize(wav: bytes | None, *, desktop: bool = False) -> str:
     phrases = ", ".join(f"'{cue}'" for cue in cues)
     script = r"""
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Speech
 $recognizers = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
 $voice = $recognizers | Where-Object {$_.Culture.Name -eq 'en-US'} | Select-Object -First 1
@@ -209,10 +210,13 @@ try {
     input_data = base64.b64encode(wav).decode("ascii") if wav is not None else ""
     proc = subprocess.run(
         [str(powershell), "-NoProfile", "-NoLogo", "-NonInteractive", "-EncodedCommand", encoded],
-        input=input_data, capture_output=True, text=True, timeout=24 if desktop else 14,
+        input=input_data, capture_output=True, encoding="utf-8", timeout=24 if desktop else 14,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     if proc.returncode:
         raise RuntimeError("Windows Speech Recognition could not process the audio.")
-    cue = proc.stdout.strip().lower()
-    return cue if desktop or cue in cues else ""
+    transcript = proc.stdout.strip()
+    if desktop:
+        return transcript
+    cue = transcript.lower()
+    return cue if cue in cues else ""

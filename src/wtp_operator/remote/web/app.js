@@ -15,13 +15,31 @@
     drafts: {},
     modalOpen: false,
     pollTimer: null,
+    closeDesktop: null,
   };
 
   const TARGET_OPTIONS = [
     ["windows", "Windows PC"],
     ["mac-mini", "Mac mini"],
+    ["linux-mint", "Linux Mint (X11)"],
     ["hermes-contabo", "Hermes server"],
     ["vast-production", "Vast GPU worker"],
+  ];
+
+  const PROFILE_FIELDS = [
+    ["full_name", "Full name", "text"],
+    ["first_name", "First name", "text"],
+    ["last_name", "Last name", "text"],
+    ["email", "Email", "email"],
+    ["phone", "Phone", "tel"],
+    ["company", "Company", "text"],
+    ["address", "Address", "text"],
+    ["city", "City", "text"],
+    ["state", "State", "text"],
+    ["zip", "ZIP / postal code", "text"],
+    ["country", "Country", "text"],
+    ["username", "Username", "text"],
+    ["website", "Website", "url"],
   ];
 
   // ---------- helpers ----------
@@ -251,6 +269,8 @@
             <span class="dot"></span>${device.online ? "Online" : "Offline"}
           </span>
         </div>
+        ${device.desktop ? `<button class="btn primary block desktop-open" type="button"
+          data-act="desktop" data-device="${esc(device.id)}" data-name="${esc(device.name)}">Control desktop</button>` : ""}
         <div class="actions">${buttons}</div>
         ${draftRow}
         <div class="device-foot">
@@ -295,6 +315,16 @@
       : `<div class="card empty">Nothing sent yet. Pick a computer above and tap an action.</div>`;
 
     view.innerHTML = `
+      <section class="card voice-hint">
+        <div class="voice-hint-head">
+          <h3>Voice control</h3>
+          <button class="link-btn" type="button" data-act="profile">Preset info</button>
+        </div>
+        <p>Open <strong>Control desktop</strong> and tap <strong>Speak</strong>. Say what you
+           want in your own words — no commands to memorise.</p>
+        <p class="voice-examples">“click 640 360” · “double click” · “type my email” ·
+           “press enter” · “scroll down” · “fill my details” · “solve the captcha”</p>
+      </section>
       <section>
         <div class="section-head">
           <h2>Computers</h2>
@@ -420,6 +450,82 @@
     };
   }
 
+  async function profileSheet() {
+    state.modalOpen = true;
+    modalRoot.innerHTML = `
+      <div class="scrim" data-scrim="1">
+        <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+          <div class="sheet-head">
+            <h2 id="profile-title">Preset info</h2>
+            <button class="btn ghost" type="button" data-close="1">Close</button>
+          </div>
+          <p>Saved on this desk. When you say “fill my email” or “fill my details”, the
+             computer types these into the form you have focused.</p>
+          <form id="profile-form" class="profile-grid" novalidate>
+            ${PROFILE_FIELDS.map(([key, label, type]) => `
+              <div class="field">
+                <label for="profile-${key}">${esc(label)}</label>
+                <input id="profile-${key}" data-profile="${esc(key)}" type="${esc(type)}"
+                       maxlength="200" autocomplete="off" spellcheck="false" />
+              </div>`).join("")}
+          </form>
+          <div id="profile-status"></div>
+          <div class="sheet-actions">
+            <button class="btn primary block" type="button" id="profile-save">Save preset info</button>
+          </div>
+        </div>
+      </div>`;
+
+    const close = () => {
+      state.modalOpen = false;
+      modalRoot.innerHTML = "";
+      modalRoot.onclick = null;
+    };
+    const inputs = [...modalRoot.querySelectorAll("[data-profile]")];
+    const status = document.getElementById("profile-status");
+    const save = document.getElementById("profile-save");
+    save.disabled = true;
+    for (const input of inputs) input.disabled = true;
+
+    modalRoot.onclick = async (event) => {
+      if (event.target.closest("[data-close]") || event.target.matches("[data-scrim]")) {
+        close();
+        return;
+      }
+      if (event.target.closest("#profile-save")) {
+        save.disabled = true;
+        status.textContent = "Saving…";
+        const fields = {};
+        for (const input of inputs) {
+          const value = input.value.trim();
+          if (value) fields[input.dataset.profile] = value;
+        }
+        try {
+          const result = await api("/api/profile", { method: "PUT", body: { fields } });
+          for (const input of inputs) input.value = (result.fields || {})[input.dataset.profile] || "";
+          status.textContent = "Saved. The next fill command uses these details.";
+          toast("Preset info saved");
+        } catch (error) {
+          status.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+        } finally {
+          save.disabled = false;
+        }
+      }
+    };
+
+    try {
+      const saved = await api("/api/profile");
+      const fields = (saved && saved.fields) || {};
+      for (const input of inputs) input.value = fields[input.dataset.profile] || "";
+    } catch (error) {
+      status.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+    } finally {
+      save.disabled = false;
+      for (const input of inputs) input.disabled = false;
+    }
+  }
+  window.openProfileSheet = profileSheet;
+
   async function copy(text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -474,8 +580,24 @@
     const act = trigger.dataset.act;
     const deviceId = trigger.dataset.device;
 
+    if (act === "desktop") {
+      stopPolling();
+      state.screen = "desktop";
+      subtitle.textContent = trigger.dataset.name;
+      state.closeDesktop = window.openDesktop(view, deviceId, () => {
+        state.closeDesktop = null;
+        openDashboard();
+      });
+      return;
+    }
+
     if (act === "pair") {
       pairingSheet();
+      return;
+    }
+
+    if (act === "profile") {
+      profileSheet();
       return;
     }
 
@@ -522,6 +644,8 @@
 
   logoutBtn.addEventListener("click", async () => {
     stopPolling();
+    state.closeDesktop?.();
+    state.closeDesktop = null;
     try {
       await api("/api/logout", { method: "POST" });
     } catch (_) {

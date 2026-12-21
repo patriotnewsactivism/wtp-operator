@@ -4,12 +4,14 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+from getpass import getpass
 import os
 import platform
 import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -33,7 +35,24 @@ def save_config(path: Path, config: dict) -> None:
         path.chmod(0o600)
 
 
+def safe_hub(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+        return bool(
+            parsed.hostname and not parsed.username and parsed.password is None
+            and not parsed.query and not parsed.fragment
+            and (
+                parsed.scheme == "https"
+                or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"})
+            )
+        )
+    except ValueError:
+        return False
+
+
 def register(client: httpx.Client, hub: str, code: str, name: str) -> dict:
+    if not safe_hub(hub):
+        raise SystemExit("Pair to the private HTTPS desk (HTTP is only allowed on loopback).")
     response = client.post(
         f"{hub}/api/agent/register",
         json={"code": code, "name": name, "platform": platform.system().lower()},
@@ -64,11 +83,22 @@ def _error(response: httpx.Response) -> str:
         return response.text
 
 
-def serve(config: dict, once: bool, interval: float) -> int:
+def serve(config: dict, once: bool, interval: float, enable_desktop: bool = False) -> int:
     hub = config["hub"].rstrip("/")
+    if not safe_hub(hub):
+        print("The remote desk needs HTTPS.", file=sys.stderr)
+        return 1
     headers = {"Authorization": f"Bearer {config['token']}"}
     target = config["target"]
     print(f"Remote agent for {config['name']} ({target}) -> {hub}")
+    expected = catalog.DESKTOP_PLATFORMS.get(target)
+    if expected is not None and sys.platform != expected:
+        print("This pairing belongs to a different operating system.", file=sys.stderr)
+        return 1
+    if expected is not None and not once and (target == "windows" or enable_desktop):
+        from wtp_operator.remote.live_agent import start
+
+        start(config)
     with httpx.Client(headers=headers, timeout=30) as client:
         while True:
             try:
@@ -98,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--hub", help="Public URL of your remote desk, e.g. https://desk.example.com")
     parser.add_argument("--code", help="Pairing code shown on the phone")
+    parser.add_argument("--prompt-code", action="store_true", help="Enter the one-time code privately")
+    parser.add_argument("--enable-desktop", action="store_true", help="Opt in to desktop sharing for this session")
     parser.add_argument("--name", default=platform.node() or "Studio computer")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--once", action="store_true", help="Run one poll cycle and exit")
@@ -107,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     config_path = Path(args.config).expanduser()
     config = load_config(config_path)
     if config is None:
+        if args.prompt_code and not args.code:
+            args.code = getpass("One-time pairing code: ")
         if not args.hub or not args.code:
             parser.error("First run needs --hub and --code from the pairing screen")
         with httpx.Client(timeout=30) as client:
@@ -121,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         save_config(config_path, config)
         print(f"Paired as {config['name']} ({config['target']}). Saved to {config_path}")
 
-    return serve(config, args.once, args.interval)
+    return serve(config, args.once, args.interval, args.enable_desktop)
 
 
 if __name__ == "__main__":

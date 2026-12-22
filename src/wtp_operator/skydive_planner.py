@@ -7,8 +7,9 @@ completes that ``needs_model`` path: it drives one of freefall's provider
 adapters with freefall's own planner prompt and returns the command lines the
 model wrote, already validated by freefall's line parser.
 
+    planner = ModelPlanner("openrouter:qwen/qwen2.5-vl-72b-instruct")
+    planner = ModelPlanner("nvidia:meta/llama-3.2-90b-vision-instruct")
     planner = ModelPlanner("openai-compatible:qwen3.5-4b")   # a local server
-    planner = ModelPlanner("openai:gpt-5-mini")              # or a hosted one
     planner = ModelPlanner("fake:demo")                      # or offline
     lines = planner.plan("summarize my inbox")   # -> ['click 640 360', ...]
 
@@ -17,10 +18,14 @@ Nothing here is executed. The caller streams the lines through
 its killswitch live.
 
 API keys are never passed in code: freefall reads them from the environment
-(``OPENAI_API_KEY``, ``FREEFALL_OPENAI_COMPATIBLE_KEY``, ...) when the provider
-streams, exactly as its own CLI does. ``freefall.providers`` lists the vendors
-(``openai``, ``anthropic``, ``gemini``, ``openrouter``, ``deepseek``, ``vercel``,
-``openai-compatible``/``ollama``/``vllm``/``lmstudio`` for a local server).
+(``OPENROUTER_API_KEY``, ``NVIDIA_API_KEY``, ...) when the provider streams,
+exactly as its own CLI does.
+
+This desk plans with OpenRouter or NVIDIA and nothing else: a spec naming
+OpenAI, Anthropic, Google Gemini or xAI (Grok) is refused, so a key in the
+environment for one of those companies can never be spent here. NVIDIA NIM
+speaks the same chat-completions API as OpenAI, so it runs through freefall's
+``openai-compatible`` adapter pointed at NVIDIA's own address and key.
 """
 from __future__ import annotations
 
@@ -32,13 +37,35 @@ from typing import Any
 # A reply longer than this is prose, not a plan.
 DEFAULT_MAX_TOKENS = 600
 
-# Which environment variable holds each freefall vendor's key.
-KEY_ENV = {
-    "openrouter": "OPENROUTER_API_KEY",
-    "openai": "OPENAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
-    "gemini": "GEMINI_API_KEY",
-    "deepseek": "DEEPSEEK_API_KEY",
+# NVIDIA's address: an OpenAI-compatible endpoint, so it runs through
+# freefall's `openai-compatible` adapter.
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+
+# The vendors this desk plans with, in the order a key-based pick tries them:
+# vendor -> (key environment variable, default model). OpenRouter first, then
+# NVIDIA. Nothing else is picked on its own.
+PROVIDERS = {
+    "openrouter": ("OPENROUTER_API_KEY", "qwen/qwen2.5-vl-72b-instruct"),
+    "nvidia": ("NVIDIA_API_KEY", "meta/llama-3.2-90b-vision-instruct"),
+}
+
+# Hosted vendors this desk refuses, whatever key is in the environment, so a
+# spec naming one cannot spend that company's key.
+REFUSED = {
+    "openai": "OpenAI",
+    "openai-responses": "OpenAI",
+    "openai-realtime": "OpenAI",
+    "realtime": "OpenAI",
+    "chatgpt": "OpenAI",
+    "codex": "OpenAI",
+    "anthropic": "Anthropic",
+    "claude": "Anthropic",
+    "gemini": "Google Gemini",
+    "google": "Google Gemini",
+    "gemini-live": "Google Gemini",
+    "gemini-computer-use": "Google Gemini",
+    "grok": "xAI (Grok)",
+    "xai": "xAI (Grok)",
 }
 
 # A model that wraps its lines in a markdown fence: drop the fence lines, keep
@@ -47,27 +74,30 @@ KEY_ENV = {
 _FENCE = re.compile(r"^\s*```[^\n]*$", re.M)
 
 
-def configured_provider(environ: Mapping[str, str] | None = None) -> str | None:
-    """The provider spec the desk plans with.
+def refused_vendor(spec: str) -> bool:
+    """True when ``spec`` names a hosted vendor this desk refuses to plan with."""
+    return spec.partition(":")[0].strip().lower() in REFUSED
 
-    ``WTP_SKYDIVE_PROVIDER`` wins when the operator set one. Otherwise the pick
-    is freefall's benchmark-safe default for the first provider whose key is in
-    the environment (``openai``, then ``openrouter``, ...). With no key at all
-    the desk has no model, and freefall's offline ``fake:demo`` model is never
-    chosen on its own: a desk answers with real commands or says it needs a key.
+
+def configured_provider(environ: Mapping[str, str] | None = None) -> str | None:
+    """The provider spec the desk plans with: OpenRouter or NVIDIA, or none.
+
+    ``WTP_SKYDIVE_PROVIDER`` wins when the operator set one this desk may use.
+    A spec naming OpenAI, Anthropic, Gemini or Grok is ignored, so the desk
+    falls back to the key-based pick below instead of spending that key.
+    Otherwise the pick is the first of this desk's vendors whose key is in the
+    environment (OpenRouter, then NVIDIA). With neither key the desk has no
+    model, and the offline ``fake:demo`` model is never chosen on its own: a
+    desk answers with real commands or says it needs a key.
     """
     env = os.environ if environ is None else environ
     spec = (env.get("WTP_SKYDIVE_PROVIDER") or "").strip()
-    if spec:
+    if spec and not refused_vendor(spec):
         return spec
-    from freefall.first_model import DEMO_SPEC, pick
-
-    chosen = pick(
-        has_key=lambda vendor: bool(env.get(KEY_ENV.get(vendor, ""), "")),
-        chatgpt_signed_in=lambda: False,
-        ollama_models=lambda: [],
-    )
-    return None if chosen == DEMO_SPEC else chosen
+    for vendor, (key_env, model) in PROVIDERS.items():
+        if env.get(key_env):
+            return f"{vendor}:{model}"
+    return None
 
 
 class ModelPlanner:
@@ -76,10 +106,11 @@ class ModelPlanner:
     Parameters
     ----------
     provider_spec:
-        freefall provider spec, ``vendor:model`` — e.g. ``openai:gpt-5-mini``,
-        ``anthropic:claude-haiku-5.5``, ``openai-compatible:qwen3.5-4b`` for a
-        local llama.cpp/vLLM server, or ``fake:demo`` for the scripted offline
-        provider (no key, no network).
+        provider spec, ``vendor:model`` — ``openrouter:qwen/qwen2.5-vl-72b-instruct``
+        or ``nvidia:meta/llama-3.2-90b-vision-instruct`` on the desk's own
+        vendors, ``openai-compatible:qwen3.5-4b`` for a local llama.cpp/vLLM
+        server, or ``fake:demo`` for the scripted offline provider (no key, no
+        network). A spec naming OpenAI, Anthropic, Gemini or Grok raises.
     width, height:
         Frame size in pixels the model is told to plan coordinates against.
     platform:
@@ -103,7 +134,15 @@ class ModelPlanner:
     ) -> None:
         if width <= 0 or height <= 0:
             raise ValueError("frame width and height must be positive")
-        self.provider_spec = provider_spec
+        if refused_vendor(provider_spec):
+            company = REFUSED[provider_spec.partition(":")[0].strip().lower()]
+            raise ValueError(
+                f"this desk does not plan with {company}; "
+                "use openrouter:<model> or nvidia:<model>"
+            )
+        self.spec = provider_spec.strip()
+        self.vendor = self.spec.partition(":")[0].strip().lower()
+        self.provider_spec = self.freefall_spec(self.spec)
         self.width = width
         self.height = height
         self.platform = platform
@@ -113,6 +152,30 @@ class ModelPlanner:
         self._provider: Any | None = None
         self._loop: Any | None = None
 
+    @staticmethod
+    def freefall_spec(spec: str) -> str:
+        """The spec freefall builds: NVIDIA runs through its openai-compatible
+        adapter, every other vendor keeps its own name."""
+        vendor, _, model = spec.partition(":")
+        if vendor.strip().lower() == "nvidia":
+            return f"openai-compatible:{model.strip()}"
+        return spec
+
+    def default_config(self) -> Any:
+        """freefall's config, with NVIDIA's address and key wired in.
+
+        freefall has no ``nvidia`` vendor: NVIDIA NIM speaks the same
+        chat-completions API, so it runs through the ``openai-compatible``
+        adapter with NVIDIA's base URL and ``NVIDIA_API_KEY``.
+        """
+        from freefall.config import Config
+
+        config = Config()
+        if self.vendor == "nvidia":
+            config.base_urls["openai-compatible"] = NVIDIA_BASE_URL
+            config.key_envs["openai-compatible"] = [PROVIDERS["nvidia"][0]]
+        return config
+
     @property
     def provider(self) -> Any:
         """The freefall provider, built on first use so importing this module
@@ -120,6 +183,8 @@ class ModelPlanner:
         if self._provider is None:
             from freefall.providers import get_provider
 
+            if self.config is None:
+                self.config = self.default_config()
             self._provider = get_provider(self.provider_spec, self.config)
         return self._provider
 

@@ -65,8 +65,8 @@ class TestModelPlanner:
             planner.close()
 
     def test_no_key_needed_to_construct(self):
-        planner = ModelPlanner("openai:gpt-5-mini")
-        assert planner.provider_spec == "openai:gpt-5-mini"
+        planner = ModelPlanner("openrouter:qwen/qwen2.5-vl-72b-instruct")
+        assert planner.provider_spec == "openrouter:qwen/qwen2.5-vl-72b-instruct"
 
     def test_plan_refuses_inside_running_loop(self):
         import asyncio
@@ -110,14 +110,50 @@ class TestSessionWithPlanner:
 
 
 class TestConfiguredProvider:
-    """Which provider the desk plans with — a real model, or none at all."""
+    """Which provider the desk plans with — OpenRouter, NVIDIA, or none at all."""
 
     def test_an_explicit_spec_wins_over_any_key(self):
-        env = {"WTP_SKYDIVE_PROVIDER": "anthropic:claude-haiku-5.5", "OPENAI_API_KEY": "k"}
-        assert configured_provider(env) == "anthropic:claude-haiku-5.5"
+        env = {
+            "WTP_SKYDIVE_PROVIDER": "openrouter:qwen/qwen2.5-vl-72b-instruct",
+            "NVIDIA_API_KEY": "k",
+        }
+        assert configured_provider(env) == "openrouter:qwen/qwen2.5-vl-72b-instruct"
 
-    def test_a_present_key_picks_that_vendors_default_model(self):
-        assert configured_provider({"OPENAI_API_KEY": "k"}) == "openai:gpt-6-luna"
+    def test_an_openrouter_key_picks_its_default_model(self):
+        assert (
+            configured_provider({"OPENROUTER_API_KEY": "k"})
+            == "openrouter:qwen/qwen2.5-vl-72b-instruct"
+        )
+
+    def test_an_nvidia_key_picks_nvidia_when_openrouter_is_absent(self):
+        assert (
+            configured_provider({"NVIDIA_API_KEY": "k"})
+            == "nvidia:meta/llama-3.2-90b-vision-instruct"
+        )
+
+    def test_openrouter_wins_when_both_keys_are_present(self):
+        env = {"OPENROUTER_API_KEY": "k", "NVIDIA_API_KEY": "k"}
+        assert configured_provider(env).startswith("openrouter:")
+
+    def test_refused_vendor_keys_are_never_picked(self):
+        env = {
+            "OPENAI_API_KEY": "k",
+            "ANTHROPIC_API_KEY": "k",
+            "GEMINI_API_KEY": "k",
+            "XAI_API_KEY": "k",
+        }
+        assert configured_provider(env) is None
+
+    def test_a_refused_spec_falls_back_to_a_permitted_key(self):
+        env = {"WTP_SKYDIVE_PROVIDER": "openai:gpt-6-luna", "OPENROUTER_API_KEY": "k"}
+        assert configured_provider(env) == "openrouter:qwen/qwen2.5-vl-72b-instruct"
+
+    def test_a_refused_spec_alone_means_no_model(self):
+        env = {
+            "WTP_SKYDIVE_PROVIDER": "anthropic:claude-haiku-5.5",
+            "ANTHROPIC_API_KEY": "k",
+        }
+        assert configured_provider(env) is None
 
     def test_no_key_and_no_spec_means_no_model(self):
         assert configured_provider({}) is None
@@ -126,3 +162,25 @@ class TestConfiguredProvider:
     def test_the_offline_demo_model_is_never_chosen(self):
         # An unrelated key is not a provider: freefall's fake:demo is not a desk model.
         assert configured_provider({"SOME_OTHER_KEY": "k"}) is None
+
+
+class TestRefusedVendors:
+    """OpenAI, Anthropic, Gemini and Grok are not providers this desk builds."""
+
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            "openai:gpt-6-luna",
+            "anthropic:claude-haiku-5.5",
+            "gemini:gemini-3.1-flash-lite",
+            "grok:grok-4",
+        ],
+    )
+    def test_a_refused_spec_never_builds_a_provider(self, spec):
+        with pytest.raises(ValueError, match="does not plan with"):
+            ModelPlanner(spec)
+
+    def test_nvidia_runs_through_the_compatible_adapter(self):
+        planner = ModelPlanner("nvidia:meta/llama-3.2-90b-vision-instruct")
+        assert planner.provider_spec == "openai-compatible:meta/llama-3.2-90b-vision-instruct"
+        assert planner.provider.base_url == "https://integrate.api.nvidia.com/v1"

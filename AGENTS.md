@@ -21,10 +21,14 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
   **Pair a computer** (`/api/pairings` → `/api/agent/register`); a fresh desk lists none. A
   database that still holds the old "Studio PC (demo)" row loses it the next time a real
   computer pairs.
-- The Skydive planner needs a real provider: `WTP_SKYDIVE_PROVIDER`, or — unset —
-  freefall's benchmark-safe default for the first provider key in the environment
-  (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, ...) through
-  `wtp_operator.skydive_planner.configured_provider`. With no key a phrase neither the
+- The Skydive planner plans with OpenRouter or NVIDIA only: `WTP_SKYDIVE_PROVIDER`,
+  or — unset — the first of those two whose key is in the environment
+  (`OPENROUTER_API_KEY` → `openrouter:qwen/qwen2.5-vl-72b-instruct`, then
+  `NVIDIA_API_KEY` → `nvidia:meta/llama-3.2-90b-vision-instruct`) through
+  `wtp_operator.skydive_planner.configured_provider`. OpenAI, Anthropic, Gemini and
+  Grok are refused: their keys are never picked and a spec naming one raises. NVIDIA NIM
+  is OpenAI-compatible, so it runs through freefall's `openai-compatible` adapter at
+  `https://integrate.api.nvidia.com/v1`. With no permitted key a phrase neither the
   grammar nor the router reads returns `needs_model`; the offline `fake:demo` provider is
   never chosen on its own.
 - Remote requests are validated with the same `DesktopAction` schema the local runner uses,

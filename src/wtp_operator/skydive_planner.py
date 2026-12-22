@@ -24,16 +24,50 @@ streams, exactly as its own CLI does. ``freefall.providers`` lists the vendors
 """
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Mapping
 from typing import Any
 
 # A reply longer than this is prose, not a plan.
 DEFAULT_MAX_TOKENS = 600
 
+# Which environment variable holds each freefall vendor's key.
+KEY_ENV = {
+    "openrouter": "OPENROUTER_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+}
+
 # A model that wraps its lines in a markdown fence: drop the fence lines, keep
 # the commands (the line parser ignores prose, but a fence line is one more
 # thing to trip a stricter parser).
 _FENCE = re.compile(r"^\s*```[^\n]*$", re.M)
+
+
+def configured_provider(environ: Mapping[str, str] | None = None) -> str | None:
+    """The provider spec the desk plans with.
+
+    ``WTP_SKYDIVE_PROVIDER`` wins when the operator set one. Otherwise the pick
+    is freefall's benchmark-safe default for the first provider whose key is in
+    the environment (``openai``, then ``openrouter``, ...). With no key at all
+    the desk has no model, and freefall's offline ``fake:demo`` model is never
+    chosen on its own: a desk answers with real commands or says it needs a key.
+    """
+    env = os.environ if environ is None else environ
+    spec = (env.get("WTP_SKYDIVE_PROVIDER") or "").strip()
+    if spec:
+        return spec
+    from freefall.first_model import DEMO_SPEC, pick
+
+    chosen = pick(
+        has_key=lambda vendor: bool(env.get(KEY_ENV.get(vendor, ""), "")),
+        chatgpt_signed_in=lambda: False,
+        ollama_models=lambda: [],
+    )
+    return None if chosen == DEMO_SPEC else chosen
 
 
 class ModelPlanner:

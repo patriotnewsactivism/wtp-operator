@@ -280,7 +280,6 @@
   async function refresh() {
     try {
       state.overview = await api("/api/overview");
-      liveLabel.textContent = state.overview.demo ? "Demo" : "Live";
       renderDashboard();
     } catch (error) {
       if (error.status === 401) {
@@ -319,7 +318,6 @@
             <h3 class="device-name">${esc(device.name)}</h3>
             <p class="device-meta">
               <span class="badge">${esc(device.target_label)}</span>
-              ${device.demo ? '<span class="badge demo">Demo</span>' : ""}
             </p>
           </div>
           <span class="state ${device.online ? "online" : ""}">

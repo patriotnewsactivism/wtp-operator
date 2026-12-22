@@ -266,9 +266,6 @@ class Store:
     async def list_devices(self) -> list[dict[str, Any]]:
         return await self._fetch("SELECT * FROM devices ORDER BY demo DESC, created_at")
 
-    async def demo_device(self) -> dict[str, Any] | None:
-        return await self._fetchrow("SELECT * FROM devices WHERE demo = 1 LIMIT 1")
-
     async def touch_device(self, device_id: str) -> None:
         await self._execute("UPDATE devices SET last_seen = ? WHERE id = ?", _now(), device_id)
 

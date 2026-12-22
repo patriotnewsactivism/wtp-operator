@@ -10,7 +10,7 @@ from wtp_operator.remote.live_agent import PairedDesktopCommands
 
 @pytest.mark.parametrize(("target", "platform"), [("linux-mint", "linux"), ("mac-mini", "darwin")])
 def test_wrong_os_does_not_consume_pairing(tmp_path, target, platform):
-    with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as c:
+    with TestClient(create_app(tmp_path, desktop=True), base_url="https://testserver") as c:
         assert c.post("/api/setup", json={"pin": "392474"}).is_success
         code = c.post("/api/pairings", json={"target": target, "name": "Office"}).json()["code"]
         assert c.post("/api/agent/register", json={"code": code, "name": "Office", "platform": "windows"}).status_code == 401

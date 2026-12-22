@@ -82,9 +82,13 @@ What is wired today:
   say or type a request and `POST /api/skydive/stream` runs it through the same engine
   (grammar, then router, then planner) and shows the command lines. It is a
   dry run — the desk has no act backend, so nothing is sent to a computer. Set
-  `WTP_SKYDIVE_PROVIDER` (e.g. `fake:demo` offline, or `openai:<model>` with
-  `OPENAI_API_KEY`) to plan what neither tier recognises there too; without it
-  those come back as needing a model.
+  `WTP_SKYDIVE_PROVIDER` (e.g. `openai:<model>` with `OPENAI_API_KEY`, or
+  `fake:demo` for an offline rehearsal) to plan what neither tier recognises
+  there too. Left unset, the desk uses freefall's benchmark-safe default for the
+  first provider whose key is in its environment (`OPENAI_API_KEY`,
+  `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, ...); with no key at all those
+  phrases come back as needing a model — the offline demo model is never chosen
+  for a desk on its own.
 
   The stream is server-sent events — `heard`, `tier`, `lines`, `done` — so the
   card fills in as soon as the grammar or router resolves instead of waiting for

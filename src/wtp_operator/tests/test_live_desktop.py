@@ -16,7 +16,7 @@ from wtp_operator.remote.hub import create_app
 @pytest.mark.parametrize(("target", "platform"), [("windows", "windows"), ("linux-mint", "linux"), ("mac-mini", "darwin")])
 def test_desktop_is_paired_same_origin_and_single_controller(tmp_path, target, platform):
     origin = {"origin": "https://testserver"}
-    with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as client:
+    with TestClient(create_app(tmp_path, desktop=True), base_url="https://testserver") as client:
         assert client.post("/api/setup", json={"pin": "900123"}).is_success
         code = client.post("/api/pairings", json={"name": "Studio PC", "target": target}).json()["code"]
         pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC", "platform": platform}).json()
@@ -58,14 +58,14 @@ def test_desktop_is_paired_same_origin_and_single_controller(tmp_path, target, p
                 assert client.delete(f"/api/devices/{device_id}").is_success
                 assert phone.receive()["code"] == 1008
 
-    with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as client:
+    with TestClient(create_app(tmp_path, desktop=True), base_url="https://testserver") as client:
         assert client.post("/api/login", json={"pin": "900123"}).is_success
         assert client.get("/api/overview").json()["devices"] == []
 
 
 def test_public_origin_from_a_tls_proxy_can_control_the_desk(tmp_path, monkeypatch):
     monkeypatch.setenv("WTP_REMOTE_PUBLIC_ORIGIN", "https://desk.example")
-    with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="https://testserver") as client:
+    with TestClient(create_app(tmp_path, desktop=True), base_url="https://testserver") as client:
         assert client.post("/api/setup", json={"pin": "900123"}).is_success
         code = client.post("/api/pairings", json={"name": "Studio PC", "target": "windows"}).json()["code"]
         pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC", "platform": "windows"}).json()
@@ -83,7 +83,7 @@ def test_public_origin_from_a_tls_proxy_can_control_the_desk(tmp_path, monkeypat
 def test_plain_socket_needs_the_proxy_to_terminate_tls(tmp_path, monkeypatch):
     monkeypatch.setenv("WTP_REMOTE_PUBLIC_ORIGIN", "https://desk.example")
     monkeypatch.delenv("WTP_REMOTE_TRUST_PROXY", raising=False)
-    with TestClient(create_app(tmp_path, demo=False, desktop=True), base_url="http://testserver") as client:
+    with TestClient(create_app(tmp_path, desktop=True), base_url="http://testserver") as client:
         assert client.post("/api/setup", json={"pin": "900123"}).is_success
         code = client.post("/api/pairings", json={"name": "Studio PC", "target": "windows"}).json()["code"]
         pairing = client.post("/api/agent/register", json={"code": code, "name": "Studio PC", "platform": "windows"}).json()

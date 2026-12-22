@@ -32,6 +32,7 @@ from wtp_operator.remote.security import (
 )
 from wtp_operator.remote.store import Store
 from wtp_operator.skydive import DryRunExecutor, SkydiveEngine, SkydiveResult, run_plan
+from wtp_operator.skydive_planner import configured_provider
 from wtp_operator.skydive_voice import spoken_for_tier, spoken_summary
 
 COOKIE_NAME = "wtp_remote_session"
@@ -87,14 +88,9 @@ class SkydiveBody(BaseModel):
 # --- app factory --------------------------------------------------------
 def create_app(
     data_dir: Path | str | None = None,
-    demo: bool | None = None,
     desktop: bool | None = None,
 ) -> FastAPI:
     use_database = data_dir is None
-    if demo is None:
-        demo = (
-            os.environ.get("WTP_REMOTE_DEMO") == "1" or os.environ.get("BASE44_PREVIEW_MODE") == "1"
-        )
     database_url = os.environ.get("DATABASE_URL") if use_database else None
     if database_url:
         store = Store(database_url=database_url)
@@ -115,9 +111,6 @@ def create_app(
         await store.interrupt_running_jobs()
         tasks: list[asyncio.Task] = []
         tasks.append(asyncio.create_task(app.state.expire_integrations()))
-        if app.state.demo:
-            await _seed_demo_device(app.state.store)
-            tasks.append(asyncio.create_task(_demo_loop(app.state.store)))
         try:
             yield
         finally:
@@ -130,7 +123,6 @@ def create_app(
 
     app = FastAPI(title="WTP Remote Desk", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.store = store
-    app.state.demo = bool(demo)
     app.state.attempts = {}
     app.state.skydive_engines = {}
 
@@ -199,7 +191,6 @@ def create_app(
         return {
             "configured": await is_configured(),
             "authenticated": phone(request),
-            "demo": app.state.demo,
         }
 
     @app.post("/api/setup")
@@ -262,7 +253,6 @@ def create_app(
                     "name": device["name"],
                     "target": device["target"],
                     "target_label": catalog.TARGET_LABELS.get(device["target"], device["target"]),
-                    "demo": bool(device["demo"]),
                     "online": online,
                     "desktop": bool(live and live.available(device["id"])),
                     "last_seen": last,
@@ -286,11 +276,7 @@ def create_app(
             }
             for command in await store.recent_commands()
         ]
-        return {
-            "devices": devices,
-            "commands": commands,
-            "demo": any(device["demo"] for device in devices),
-        }
+        return {"devices": devices, "commands": commands}
 
     @app.post("/api/commands", dependencies=[Depends(require_phone)])
     async def send_command(body: CommandBody) -> dict:
@@ -376,7 +362,7 @@ def create_app(
         """
         platform, device_name = skydive_target(await skydive_device(body.device_id))
         engine = skydive_engine(body.device_id, platform)
-        provider = os.environ.get("WTP_SKYDIVE_PROVIDER") or None
+        provider = configured_provider()
         result = await plan_when_needed(engine, body.text, engine.process(body.text), provider)
         return skydive_payload(
             result, platform=platform, device_name=device_name, provider=provider
@@ -393,7 +379,7 @@ def create_app(
         """
         platform, device_name = skydive_target(await skydive_device(body.device_id))
         engine = skydive_engine(body.device_id, platform)
-        provider = os.environ.get("WTP_SKYDIVE_PROVIDER") or None
+        provider = configured_provider()
 
         async def events():
             def frame(name: str, data: dict) -> str:
@@ -468,6 +454,8 @@ def create_app(
             )
         token = new_token()
         device = await store.add_device(pairing["name"], pairing["target"], hash_token(token))
+        # A desk seeded by an older build still carries its demo row: the first
+        # real computer retires it.
         for existing in await store.list_devices():
             if existing["demo"]:
                 await store.remove_device(existing["id"])
@@ -526,32 +514,6 @@ def _age_seconds(stamp: str | None) -> float | None:
     if seen.tzinfo is None:
         seen = seen.replace(tzinfo=UTC)
     return (datetime.now(UTC) - seen).total_seconds()
-
-
-async def _seed_demo_device(store: Store) -> None:
-    """Stand-in computer for a desk nobody has paired yet."""
-    if not await store.list_devices():
-        await store.add_device("Studio PC (demo)", "windows", hash_token(new_token()), demo=True)
-
-
-async def _demo_loop(store: Store) -> None:
-    """Answer commands for the built-in demo computer so the desk is usable at once."""
-    while True:
-        await asyncio.sleep(2)
-        device = await store.demo_device()
-        if device is None:
-            continue
-        await store.touch_device(device["id"])
-        for command in await store.pending_commands(device["id"]):
-            await store.mark_delivered(command["id"])
-            await asyncio.sleep(1.2)
-            try:
-                status, detail = catalog.simulate_execution(
-                    device["target"], command["action"], command["draft_id"]
-                )
-            except ValueError as exc:
-                status, detail = "failed", str(exc)
-            await store.finish_command(command["id"], status, detail)
 
 
 app = create_app()

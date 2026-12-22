@@ -32,7 +32,12 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
   Both are always a dry run: the hub has no act backend. Each result carries a
   `spoken` sentence (`wtp_operator/skydive_voice.py`); the card shows it as
   Understood, reads it out with browser speech synthesis (toggle) and its Speak
-  button uses the browser's speech recognition. The engine tries the instant grammar, then
+  button uses the browser's speech recognition. Both Speak buttons (Skydive card,
+  Control desktop) are continuous listening modes: one tap sets `continuous = true`,
+  every final phrase runs, and `onend`/`onerror` re-arm the mic until the operator
+  taps again. They pause while a request runs or the desk speaks (`skydiveSpeaking`)
+  so the mic never hears its own reply, and they give up after repeated capture
+  errors. The engine tries the instant grammar, then
   the router tier (`wtp_operator/router.py`: phrase templates with slots, e.g.
   "google best pizza in chicago", "scroll to the top"), and only what neither
   reads is planned — and only when `WTP_SKYDIVE_PROVIDER` is set; otherwise it

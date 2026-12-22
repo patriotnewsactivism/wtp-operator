@@ -8,7 +8,7 @@ from wtp_operator.remote.hub import create_app
 
 def test_service_cannot_bypass_owner_auth_or_discover_tokens(tmp_path, monkeypatch):
     monkeypatch.setenv("WTP_CONTROL_TOKEN", "t" * 32)
-    app = create_app(tmp_path, demo=False, desktop=True)
+    app = create_app(tmp_path, desktop=True)
     with TestClient(app, base_url="https://testserver") as client:
         assert client.get("/api/integrations/devices").status_code == 401
         h = {"authorization": "Bearer " + "t" * 32, "x-wtp-session": "1" * 32}
@@ -31,7 +31,7 @@ def test_service_cannot_bypass_owner_auth_or_discover_tokens(tmp_path, monkeypat
 
 def test_live_service_uses_real_relay_and_persists_commands_without_replay(tmp_path, monkeypatch):
     monkeypatch.setenv("WTP_CONTROL_TOKEN", "t" * 32)
-    app = create_app(tmp_path, demo=False, desktop=True)
+    app = create_app(tmp_path, desktop=True)
     h = {"authorization": "Bearer " + "t" * 32, "x-wtp-session": "1" * 32}
     with TestClient(app, base_url="https://testserver") as client:
         code = client.post(
@@ -119,7 +119,7 @@ def test_live_service_uses_real_relay_and_persists_commands_without_replay(tmp_p
             assert client.post(base + "/release", headers=h, json={}).is_success
             assert agent.receive_json()["type"] == "stop"
     # A restart retains the result; it must not turn into another command.
-    with TestClient(create_app(tmp_path, demo=False, desktop=True)) as client:
+    with TestClient(create_app(tmp_path, desktop=True)) as client:
         assert (
             client.get("/api/integrations/commands/isolated-command-01", headers=h).json()["status"]
             == "completed"
@@ -129,7 +129,7 @@ def test_live_service_uses_real_relay_and_persists_commands_without_replay(tmp_p
 def test_service_scope_filters_devices(tmp_path, monkeypatch):
     monkeypatch.setenv("WTP_CONTROL_TOKEN", "t" * 32)
     monkeypatch.setenv("WTP_CONTROL_DEVICES", "not-this-computer")
-    app = create_app(tmp_path, demo=False, desktop=True)
+    app = create_app(tmp_path, desktop=True)
     with TestClient(app) as client:
         headers = {"authorization": "Bearer " + "t" * 32}
         code = client.post(

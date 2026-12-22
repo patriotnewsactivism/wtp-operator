@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from wtp_operator.remote import actions as catalog
 from wtp_operator.remote.hub import create_app
 from wtp_operator.remote.store import Store
-from wtp_operator.skydive_planner import KEY_ENV
+from wtp_operator.skydive_planner import PROVIDERS
 
 
 def make_client(tmp_path) -> TestClient:
@@ -56,7 +56,7 @@ def paired_computer(client: TestClient, name: str = "Studio PC", target: str = "
 def clear_provider(monkeypatch) -> None:
     """No provider spec and no provider key: this desk has no model."""
     monkeypatch.delenv("WTP_SKYDIVE_PROVIDER", raising=False)
-    for name in KEY_ENV.values():
+    for name, _model in PROVIDERS.values():
         monkeypatch.delenv(name, raising=False)
 
 

@@ -69,26 +69,30 @@ What is wired today:
   capture stack; a still screen produces no new frame, so the planner is only
   invoked when something changed (`ScreenCapture`). Needs the `skydive` extra.
 - **Model planner** (`wtp_operator/skydive_planner.py`) — completes the
-  `needs_model` path: freefall's own planner prompt is sent to any freefall
-  provider (`--provider openai:<model>`, `anthropic:<model>`,
-  `openai-compatible:<model>` for a local llama.cpp/vLLM server, or `fake:demo`
-  offline), and the command lines it writes are validated by freefall's line
-  parser before they run (`ModelPlanner`). Keys come from the environment the
-  way freefall reads them (`OPENAI_API_KEY`, `FREEFALL_OPENAI_COMPATIBLE_KEY`,
-  ...); nothing is passed in code.
+  `needs_model` path: freefall's own planner prompt is sent to OpenRouter or
+  NVIDIA (`openrouter:<model>`, `nvidia:<model>`), and the command lines it
+  writes are validated by freefall's line parser before they run
+  (`ModelPlanner`). OpenAI, Anthropic, Google Gemini and xAI (Grok) are refused:
+  a spec naming one raises, and their keys are never picked, so a desk can only
+  spend an OpenRouter or NVIDIA key. A local llama.cpp/vLLM server
+  (`openai-compatible:<model>`) and the offline `fake:demo` provider still work
+  when named explicitly. Keys come from the environment the way freefall reads
+  them (`OPENROUTER_API_KEY`, `NVIDIA_API_KEY`, ...); nothing is passed in code.
 - **Skydive session** (`SkydiveSession`) — ties capture + instant commands +
   streaming + executor + planner into one loop for the `needs_model` path.
 - **Phone desk card** — the remote desk's dashboard has a **Skydive** card:
   say or type a request and `POST /api/skydive/stream` runs it through the same engine
   (grammar, then router, then planner) and shows the command lines. It is a
   dry run — the desk has no act backend, so nothing is sent to a computer. Set
-  `WTP_SKYDIVE_PROVIDER` (e.g. `openai:<model>` with `OPENAI_API_KEY`, or
-  `fake:demo` for an offline rehearsal) to plan what neither tier recognises
-  there too. Left unset, the desk uses freefall's benchmark-safe default for the
-  first provider whose key is in its environment (`OPENAI_API_KEY`,
-  `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, ...); with no key at all those
-  phrases come back as needing a model — the offline demo model is never chosen
-  for a desk on its own.
+  `WTP_SKYDIVE_PROVIDER` (e.g. `openrouter:<model>` with
+  `OPENROUTER_API_KEY`, or `fake:demo` for an offline rehearsal) to plan what
+  neither tier recognises there too. Left unset, the desk plans with OpenRouter
+  or NVIDIA — whichever key is in its environment, OpenRouter first
+  (`OPENROUTER_API_KEY` → `openrouter:qwen/qwen2.5-vl-72b-instruct`,
+  `NVIDIA_API_KEY` → `nvidia:meta/llama-3.2-90b-vision-instruct`). OpenAI,
+  Anthropic, Gemini and Grok keys are ignored and their specs refused; with no
+  permitted key those phrases come back as needing a model — the offline demo
+  model is never chosen for a desk on its own.
 
   The stream is server-sent events — `heard`, `tier`, `lines`, `done` — so the
   card fills in as soon as the grammar or router resolves instead of waiting for

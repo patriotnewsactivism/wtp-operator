@@ -266,6 +266,20 @@ def test_skydive_runs_an_instant_command_without_a_model(tmp_path):
         assert again["lines"] == body["lines"]
 
 
+def test_skydive_routes_a_phrase_with_a_slot_without_a_model(tmp_path):
+    with make_client(tmp_path, demo=True) as client:
+        claim(client)
+        device = client.get("/api/overview").json()["devices"][0]
+        body = client.post(
+            "/api/skydive",
+            json={"text": "google best pizza in chicago", "device_id": device["id"]},
+        ).json()
+        assert body["mode"] == "routed"
+        assert body["template"] == "web_search"
+        assert body["lines"] == ['open "https://www.google.com/search?q=best+pizza+in+chicago"']
+        assert body["executed"] == body["lines"]
+
+
 def test_skydive_plans_against_the_computers_shortcuts(tmp_path):
     with make_client(tmp_path) as client:
         claim(client)

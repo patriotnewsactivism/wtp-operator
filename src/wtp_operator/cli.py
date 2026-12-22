@@ -135,11 +135,13 @@ def skydive(ctx, request, interactive, target_platform, app, width, height, live
     """Skydive mode: instant voice/screen commands via the freefall engine.
 
     Instant commands ("scroll down", "type hello", "open Firefox", "press
-    control+s", "zoom in", "again") run with no model and no network. Anything
-    else goes to the planner: with --provider it is planned into freefall
-    command lines by that model, without one it is reported as needing a model.
-    Dry-run by default; pass --live to execute for real once a capture/act
-    backend is wired.
+    control+s", "zoom in", "again") run with no model and no network. So do
+    router templates, which read one phrase with a slot ("google best pizza in
+    chicago", "go to news.ycombinator.com", "scroll to the top") as a single
+    gesture. Anything else goes to the planner: with --provider it is planned
+    into freefall command lines by that model, without one it is reported as
+    needing a model. Dry-run by default; pass --live to execute for real once a
+    capture/act backend is wired.
     """
     from wtp_operator.skydive import (
         DryRunExecutor,
@@ -183,7 +185,7 @@ def skydive(ctx, request, interactive, target_platform, app, width, height, live
         except Exception as exc:  # a provider that cannot be reached, a bad key, a bad spec
             console.print(f"[red]planner error[/red] [bold]{text!r}[/bold]: {exc}")
             return
-        if result.mode in ("instant", "planned"):
+        if result.mode in ("instant", "routed", "planned"):
             ran = ", ".join(result.executed) if result.executed else "; ".join(result.lines)
             tag = "[green]ran[/green]" if live else f"[green]{result.mode} (dry-run)[/green]"
             console.print(f"{tag} [bold]{text!r}[/bold] -> {ran}")

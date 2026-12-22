@@ -313,7 +313,7 @@ def create_app(
 
     @app.post("/api/skydive", dependencies=[Depends(require_phone)])
     async def skydive(body: SkydiveBody) -> dict:
-        """Run a typed request through the freefall instant path, then the planner.
+        """Run a typed request through the grammar, the router, then the planner.
 
         The desk has no act backend of its own, so this is always a dry run: the
         command lines are validated and returned, never sent to a computer.
@@ -347,6 +347,7 @@ def create_app(
             "text": result.text,
             "lines": result.lines,
             "executed": result.executed,
+            "template": result.template,
             "error": result.error,
             "platform": platform,
             "device_name": device_name,

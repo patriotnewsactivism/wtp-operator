@@ -28,8 +28,11 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
 - The dashboard's **Skydive** card posts to `/api/skydive`, which runs the text
   through `wtp_operator.skydive` (one engine per computer, so "again" repeats
   that desk's last scroll) and returns the command lines. It is always a dry
-  run: the hub has no act backend. Non-instant requests are planned only when
-  `WTP_SKYDIVE_PROVIDER` is set; otherwise they return `needs_model`.
+  run: the hub has no act backend. The engine tries the instant grammar, then
+  the router tier (`wtp_operator/router.py`: phrase templates with slots, e.g.
+  "google best pizza in chicago", "scroll to the top"), and only what neither
+  reads is planned — and only when `WTP_SKYDIVE_PROVIDER` is set; otherwise it
+  returns `needs_model`.
 - Preset info is stored once in the hub's `settings` table and fetched by an agent at
   session start (`GET /api/agent/profile`). `remote/intents.py` parses plain-language
   desktop steps; `remote/operator.py` executes them on any desktop adapter. A sentence
@@ -51,9 +54,10 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
 # serve + health
 curl -fsS http://localhost:3000/ >/dev/null && echo ok
 
-# tests (inside the running container)
+# tests (inside the running container). The image's `python` has no
+# dependencies: the app's venv is /opt/venv.
 docker compose -f docker-compose.base44.yml exec -T remote-desk \
-  python -m pytest src/wtp_operator/tests -q
+  /opt/venv/bin/python -m pytest src/wtp_operator/tests -q
 ```
 
 `GET /api/session` is the quickest smoke test: `{"configured":false,"authenticated":false,"demo":true}`

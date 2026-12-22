@@ -17,10 +17,16 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
 
 - The desk has no env-var PIN. The first visit to `/` shows a claim screen and the operator
   picks the PIN there; it is stored PBKDF2-hashed in the database.
-- A demo computer ("Studio PC (demo)") is seeded when `BASE44_PREVIEW_MODE=1` (sandbox) or
-  `WTP_REMOTE_DEMO=1`. It answers commands in-process through
-  `wtp_operator.remote.actions.simulate_execution`, so the phone UI is usable without a real
-  computer. With both unset, no demo computer exists.
+- There is no demo computer. The desk lists only computers that paired for real through
+  **Pair a computer** (`/api/pairings` → `/api/agent/register`); a fresh desk lists none. A
+  database that still holds the old "Studio PC (demo)" row loses it the next time a real
+  computer pairs.
+- The Skydive planner needs a real provider: `WTP_SKYDIVE_PROVIDER`, or — unset —
+  freefall's benchmark-safe default for the first provider key in the environment
+  (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, ...) through
+  `wtp_operator.skydive_planner.configured_provider`. With no key a phrase neither the
+  grammar nor the router reads returns `needs_model`; the offline `fake:demo` provider is
+  never chosen on its own.
 - Remote requests are validated with the same `DesktopAction` schema the local runner uses,
   so the hub can never ask for anything `desktop_actions.run_action` would refuse.
 - Agent tokens are per-computer bearer tokens (hashed at rest); the phone uses an
@@ -69,5 +75,5 @@ docker compose -f docker-compose.base44.yml exec -T remote-desk \
   /opt/venv/bin/python -m pytest src/wtp_operator/tests -q
 ```
 
-`GET /api/session` is the quickest smoke test: `{"configured":false,"authenticated":false,"demo":true}`
-on a fresh desk.
+`GET /api/session` is the quickest smoke test: `{"configured":false,"authenticated":false}`
+on a fresh desk (no computers paired until one pairs for real).

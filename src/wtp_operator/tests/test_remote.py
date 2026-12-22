@@ -8,10 +8,11 @@ from fastapi.testclient import TestClient
 from wtp_operator.remote import actions as catalog
 from wtp_operator.remote.hub import create_app
 from wtp_operator.remote.store import Store
+from wtp_operator.skydive_planner import KEY_ENV
 
 
-def make_client(tmp_path, demo: bool = False) -> TestClient:
-    return TestClient(create_app(data_dir=tmp_path, demo=demo))
+def make_client(tmp_path) -> TestClient:
+    return TestClient(create_app(data_dir=tmp_path))
 
 
 def claim(client: TestClient, pin: str = "hunter22") -> None:
@@ -46,12 +47,24 @@ def pair_device(client: TestClient, name: str = "Studio PC", target: str = "wind
     return registered.json()
 
 
+def paired_computer(client: TestClient, name: str = "Studio PC", target: str = "windows") -> dict:
+    """The desk's overview entry for a computer that just paired."""
+    pair_device(client, name, target)
+    return client.get("/api/overview").json()["devices"][0]
+
+
+def clear_provider(monkeypatch) -> None:
+    """No provider spec and no provider key: this desk has no model."""
+    monkeypatch.delenv("WTP_SKYDIVE_PROVIDER", raising=False)
+    for name in KEY_ENV.values():
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_setup_login_and_pin_is_stored_hashed(tmp_path):
     with make_client(tmp_path) as client:
         assert client.get("/api/session").json() == {
             "configured": False,
             "authenticated": False,
-            "demo": False,
         }
         claim(client)
         session = client.get("/api/session").json()
@@ -203,14 +216,14 @@ def test_unanswered_command_is_reported_as_failed(tmp_path):
         assert command["detail"] == "No answer from the computer"
 
 
-def test_demo_mode_seeds_a_computer_to_try_the_desk_with(tmp_path):
-    with make_client(tmp_path, demo=True) as client:
+def test_a_fresh_desk_has_no_computers_until_one_pairs(tmp_path):
+    with make_client(tmp_path) as client:
         claim(client)
-        devices = client.get("/api/overview").json()["devices"]
-        assert [(d["name"], d["demo"], d["online"]) for d in devices] == [
-            ("Studio PC (demo)", True, True)
-        ]
-        assert {a["key"] for a in devices[0]["actions"]} == set(catalog.CAPABILITIES["windows"])
+        assert client.get("/api/overview").json()["devices"] == []
+        # The one computer the desk lists is the one that just paired for real.
+        device = paired_computer(client)
+        assert device["name"] == "Studio PC" and "demo" not in device
+        assert {a["key"] for a in device["actions"]} == set(catalog.CAPABILITIES["windows"])
 
 
 def test_simulated_results_cover_every_action():
@@ -245,9 +258,9 @@ def test_profile_is_saved_for_the_phone_and_delivered_to_the_agent(tmp_path):
 
 
 def test_skydive_runs_an_instant_command_without_a_model(tmp_path):
-    with make_client(tmp_path, demo=True) as client:
+    with make_client(tmp_path) as client:
         claim(client)
-        device = client.get("/api/overview").json()["devices"][0]
+        device = paired_computer(client)
         result = client.post(
             "/api/skydive", json={"text": "scroll down", "device_id": device["id"]}
         )
@@ -255,7 +268,7 @@ def test_skydive_runs_an_instant_command_without_a_model(tmp_path):
         body = result.json()
         assert body["mode"] == "instant"
         assert body["platform"] == "windows"
-        assert body["device_name"] == "Studio PC (demo)"
+        assert body["device_name"] == "Studio PC"
         assert body["dry_run"] is True
         assert body["lines"] and body["executed"] == body["lines"]
 
@@ -268,9 +281,9 @@ def test_skydive_runs_an_instant_command_without_a_model(tmp_path):
 
 
 def test_skydive_routes_a_phrase_with_a_slot_without_a_model(tmp_path):
-    with make_client(tmp_path, demo=True) as client:
+    with make_client(tmp_path) as client:
         claim(client)
-        device = client.get("/api/overview").json()["devices"][0]
+        device = paired_computer(client)
         body = client.post(
             "/api/skydive",
             json={"text": "google best pizza in chicago", "device_id": device["id"]},
@@ -293,7 +306,8 @@ def test_skydive_plans_against_the_computers_shortcuts(tmp_path):
         assert body["lines"] == ["press cmd+="]
 
 
-def test_skydive_reports_that_a_task_needs_a_model(tmp_path):
+def test_skydive_reports_that_a_task_needs_a_model(tmp_path, monkeypatch):
+    clear_provider(monkeypatch)
     with make_client(tmp_path) as client:
         claim(client)
         body = client.post("/api/skydive", json={"text": "summarize my inbox"}).json()
@@ -341,9 +355,9 @@ def read_events(response) -> list[tuple[str, dict]]:
 
 
 def test_skydive_answers_with_a_spoken_sentence(tmp_path):
-    with make_client(tmp_path, demo=True) as client:
+    with make_client(tmp_path) as client:
         claim(client)
-        device = client.get("/api/overview").json()["devices"][0]
+        device = paired_computer(client)
         body = client.post(
             "/api/skydive", json={"text": "scroll down", "device_id": device["id"]}
         ).json()
@@ -351,9 +365,9 @@ def test_skydive_answers_with_a_spoken_sentence(tmp_path):
 
 
 def test_skydive_stream_reports_the_tier_before_the_done_result(tmp_path):
-    with make_client(tmp_path, demo=True) as client:
+    with make_client(tmp_path) as client:
         claim(client)
-        device = client.get("/api/overview").json()["devices"][0]
+        device = paired_computer(client)
         response = client.post(
             "/api/skydive/stream",
             json={"text": "google best pizza in chicago", "device_id": device["id"]},
@@ -392,7 +406,8 @@ def test_skydive_stream_speaks_up_before_a_planner_runs(tmp_path, monkeypatch):
         assert done["spoken"].startswith("The plan has")
 
 
-def test_skydive_stream_needs_a_model_without_a_planner(tmp_path):
+def test_skydive_stream_needs_a_model_without_a_planner(tmp_path, monkeypatch):
+    clear_provider(monkeypatch)
     with make_client(tmp_path) as client:
         claim(client)
         events = read_events(

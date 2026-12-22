@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from wtp_operator.skydive import DryRunExecutor, SkydiveEngine, SkydiveSession
-from wtp_operator.skydive_planner import ModelPlanner
+from wtp_operator.skydive_planner import ModelPlanner, configured_provider
 
 DEMO_LINES = [
     'say "This is a dry run. I plan every click and key, and post nothing."',
@@ -107,3 +107,22 @@ class TestSessionWithPlanner:
             planner.close()
         assert result.mode == "instant"
         assert planner.provider.calls == []
+
+
+class TestConfiguredProvider:
+    """Which provider the desk plans with — a real model, or none at all."""
+
+    def test_an_explicit_spec_wins_over_any_key(self):
+        env = {"WTP_SKYDIVE_PROVIDER": "anthropic:claude-haiku-5.5", "OPENAI_API_KEY": "k"}
+        assert configured_provider(env) == "anthropic:claude-haiku-5.5"
+
+    def test_a_present_key_picks_that_vendors_default_model(self):
+        assert configured_provider({"OPENAI_API_KEY": "k"}) == "openai:gpt-6-luna"
+
+    def test_no_key_and_no_spec_means_no_model(self):
+        assert configured_provider({}) is None
+        assert configured_provider({"WTP_SKYDIVE_PROVIDER": "   "}) is None
+
+    def test_the_offline_demo_model_is_never_chosen(self):
+        # An unrelated key is not a provider: freefall's fake:demo is not a desk model.
+        assert configured_provider({"SOME_OTHER_KEY": "k"}) is None

@@ -16,6 +16,12 @@
     skydiveText: "",
     skydiveResult: null,
     skydiveBusy: false,
+    skydiveHeard: "",
+    skydiveSpoken: "",
+    skydiveTier: null,
+    skydiveLines: [],
+    skydiveListening: null,
+    voiceReply: readVoiceReply(),
     modalOpen: false,
     pollTimer: null,
     closeDesktop: null,
@@ -66,6 +72,32 @@
       throw error;
     }
     return data;
+  }
+
+  function readVoiceReply() {
+    try {
+      return window.localStorage.getItem("wtp-voice-reply") !== "off";
+    } catch (_) {
+      return true;
+    }
+  }
+
+  // Speak one sentence. Voice replies are a bonus, never a blocker: a browser
+  // without speech support simply stays quiet.
+  function voiceSay(text) {
+    const sentence = String(text || "").trim();
+    if (!sentence || !state.voiceReply) return;
+    const synth = window.speechSynthesis;
+    if (!synth || typeof window.SpeechSynthesisUtterance !== "function") return;
+    try {
+      synth.cancel();
+      const utterance = new window.SpeechSynthesisUtterance(sentence);
+      utterance.lang = "en-US";
+      utterance.rate = 1.05;
+      synth.speak(utterance);
+    } catch (_) {
+      /* the result stays on screen even when speaking fails */
+    }
   }
 
   function esc(value) {
@@ -306,6 +338,18 @@
   function skydiveResultMarkup() {
     const result = state.skydiveResult;
     if (!result) {
+      if (state.skydiveBusy) {
+        const heard = state.skydiveHeard
+          ? `<p class="skydive-request">“${esc(state.skydiveHeard)}”</p>`
+          : "";
+        const stage = state.skydiveTier
+          ? (state.skydiveSpoken || "Matched — preparing the command…")
+          : "Listening to the request…";
+        const lines = state.skydiveLines.length
+          ? `<pre class="cmd">${esc(state.skydiveLines.join("\n"))}</pre>`
+          : "";
+        return `${heard}<p class="voice-state">${esc(stage)}</p>${lines}`;
+      }
       return `<p class="voice-examples">Nothing run yet. Instant commands and known templates answer without a model.</p>`;
     }
     if (result.error) return `<p class="error">${esc(result.error)}</p>`;
@@ -323,9 +367,12 @@
         : "no model provider is configured on this desk, so it was not planned";
       return `${request}<p class="voice-state">${esc(badge)} — this is not an instant command, and ${esc(why)}.</p>`;
     }
+    const understood = result.spoken
+      ? `<p class="voice-state">Understood: ${esc(result.spoken)}</p>`
+      : "";
     const target = result.device_name ? ` for ${esc(result.device_name)}` : "";
     const count = `${lines.length} command${lines.length === 1 ? "" : "s"}`;
-    return `${request}
+    return `${request}${understood}
       <p class="voice-state">${esc(badge)} · dry run, ${esc(count)} prepared${target}</p>
       <pre class="cmd">${esc(lines.join("\n"))}</pre>`;
   }
@@ -339,7 +386,7 @@
           <h3>Skydive</h3>
           <span class="badge">freefall${device ? ` · ${esc(device.name)}` : ""}</span>
         </div>
-        <p>Type what should happen. Instant commands and known templates run through the
+        <p>Say or type what should happen. Instant commands and known templates run through the
            freefall engine with no model; anything else goes to the planner.</p>
         <form id="skydive-form">
           <div class="field">
@@ -350,12 +397,142 @@
           </div>
           <div class="desktop-toolbar">
             <button class="btn primary" type="submit"${state.skydiveBusy ? " disabled" : ""}>${state.skydiveBusy ? "Running…" : "Run"}</button>
+            <button class="btn${state.skydiveListening ? " listening" : ""}" type="button"
+                    data-act="skydive-voice"
+                    aria-pressed="${state.skydiveListening ? "true" : "false"}">${state.skydiveListening ? "🎙 Listening…" : "🎙 Speak"}</button>
+            <button class="btn" type="button" data-act="skydive-voice-reply"
+                    aria-pressed="${state.voiceReply ? "true" : "false"}">${state.voiceReply ? "🔊 Voice replies on" : "🔇 Voice replies off"}</button>
             ${examples.map((text) => `<button class="btn" type="button" data-act="skydive-example"
               data-text="${esc(text)}">${esc(text)}</button>`).join("")}
           </div>
         </form>
         <div data-skydive-result>${skydiveResultMarkup()}</div>
       </section>`;
+  }
+
+  function skydiveVoice() {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      toast("Voice input is not available in this browser — type it instead.", true);
+      return;
+    }
+    if (state.skydiveListening) {
+      try {
+        state.skydiveListening.stop();
+      } catch (_) {
+        /* already stopping */
+      }
+      return;
+    }
+    const recognition = new Recognition();
+    recognition.lang = "en-US";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    let finalText = "";
+    recognition.onresult = (event) => {
+      let text = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        text += event.results[index][0].transcript;
+      }
+      state.skydiveText = text.trim();
+      const field = view.querySelector("[data-skydive-text]");
+      if (field) field.value = state.skydiveText;
+      if (event.results[event.results.length - 1].isFinal) finalText = text.trim();
+    };
+    recognition.onerror = (event) => {
+      state.skydiveListening = null;
+      toast(event.error === "not-allowed"
+        ? "Microphone permission is blocked for this site."
+        : "Voice input stopped — tap Speak and try again.", true);
+      renderDashboard();
+    };
+    recognition.onend = () => {
+      state.skydiveListening = null;
+      renderDashboard();
+      if (finalText) runSkydive(finalText);
+    };
+    state.skydiveListening = recognition;
+    renderDashboard();
+    try {
+      recognition.start();
+    } catch (_) {
+      state.skydiveListening = null;
+      toast("Voice input could not start — try again.", true);
+      renderDashboard();
+    }
+  }
+
+  // One server-sent event frame: "event: name" plus one "data:" line.
+  function handleSkydiveEvent(frame) {
+    let name = "message";
+    let data = "";
+    for (const line of frame.split("\n")) {
+      if (line.startsWith("event:")) name = line.slice(6).trim();
+      else if (line.startsWith("data:")) data += line.slice(5).trim();
+    }
+    if (!data) return;
+    let payload = null;
+    try {
+      payload = JSON.parse(data);
+    } catch (_) {
+      return;
+    }
+    if (name === "heard") {
+      state.skydiveHeard = payload.text || "";
+    } else if (name === "tier") {
+      state.skydiveTier = payload;
+      if (payload.spoken) {
+        state.skydiveSpoken = payload.spoken;
+        voiceSay(payload.spoken);
+      }
+    } else if (name === "lines") {
+      state.skydiveLines = payload.lines || [];
+    } else if (name === "done") {
+      state.skydiveResult = payload;
+      state.skydiveTier = null;
+      state.skydiveLines = [];
+      if (payload.spoken && payload.spoken !== state.skydiveSpoken) {
+        state.skydiveSpoken = payload.spoken;
+        voiceSay(payload.spoken);
+      }
+    } else {
+      return;
+    }
+    renderDashboard();
+  }
+
+  async function streamSkydive(request, device) {
+    const response = await fetch("/api/skydive/stream", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({ text: request, device_id: device ? device.id : null }),
+    });
+    if (!response.ok) {
+      let detail = `Request failed (${response.status})`;
+      try {
+        const data = await response.json();
+        if (data && data.detail) detail = data.detail;
+      } catch (_) {
+        /* keep the status line */
+      }
+      throw new Error(detail);
+    }
+    if (!response.body) throw new Error("Streaming is not available in this browser");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let cut = buffer.indexOf("\n\n");
+      while (cut >= 0) {
+        handleSkydiveEvent(buffer.slice(0, cut));
+        buffer = buffer.slice(cut + 2);
+        cut = buffer.indexOf("\n\n");
+      }
+    }
   }
 
   async function runSkydive(text) {
@@ -368,12 +545,14 @@
     const device = (state.overview.devices || [])[0];
     state.skydiveText = request;
     state.skydiveBusy = true;
+    state.skydiveHeard = request;
+    state.skydiveSpoken = "";
+    state.skydiveTier = null;
+    state.skydiveLines = [];
+    state.skydiveResult = null;
     renderDashboard();
     try {
-      state.skydiveResult = await api("/api/skydive", {
-        method: "POST",
-        body: { text: request, device_id: device ? device.id : null },
-      });
+      await streamSkydive(request, device);
       state.skydiveText = "";
     } catch (error) {
       state.skydiveResult = {
@@ -704,6 +883,29 @@
 
     if (act === "skydive-example") {
       await runSkydive(trigger.dataset.text);
+      return;
+    }
+
+    if (act === "skydive-voice") {
+      skydiveVoice();
+      return;
+    }
+
+    if (act === "skydive-voice-reply") {
+      state.voiceReply = !state.voiceReply;
+      try {
+        window.localStorage.setItem("wtp-voice-reply", state.voiceReply ? "on" : "off");
+      } catch (_) {
+        /* the toggle still works for this visit */
+      }
+      if (!state.voiceReply) {
+        try {
+          window.speechSynthesis?.cancel();
+        } catch (_) {
+          /* nothing to stop */
+        }
+      }
+      renderDashboard();
       return;
     }
 

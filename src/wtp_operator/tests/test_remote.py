@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from fastapi.testclient import TestClient
 
@@ -321,6 +322,93 @@ def test_skydive_rejects_unknown_computers_and_requires_sign_in(tmp_path):
             ).status_code
             == 404
         )
+
+
+def read_events(response) -> list[tuple[str, dict]]:
+    """The server-sent events of a streamed response, in order."""
+    events = []
+    for frame in response.text.split("\n\n"):
+        name = ""
+        data = ""
+        for line in frame.split("\n"):
+            if line.startswith("event:"):
+                name = line[len("event:"):].strip()
+            elif line.startswith("data:"):
+                data += line[len("data:"):].strip()
+        if name and data:
+            events.append((name, json.loads(data)))
+    return events
+
+
+def test_skydive_answers_with_a_spoken_sentence(tmp_path):
+    with make_client(tmp_path, demo=True) as client:
+        claim(client)
+        device = client.get("/api/overview").json()["devices"][0]
+        body = client.post(
+            "/api/skydive", json={"text": "scroll down", "device_id": device["id"]}
+        ).json()
+        assert body["spoken"] == "Scrolling down."
+
+
+def test_skydive_stream_reports_the_tier_before_the_done_result(tmp_path):
+    with make_client(tmp_path, demo=True) as client:
+        claim(client)
+        device = client.get("/api/overview").json()["devices"][0]
+        response = client.post(
+            "/api/skydive/stream",
+            json={"text": "google best pizza in chicago", "device_id": device["id"]},
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        events = read_events(response)
+        assert [name for name, _ in events] == ["heard", "tier", "lines", "done"]
+        assert events[0][1] == {"text": "google best pizza in chicago"}
+        tier = events[1][1]
+        assert tier["mode"] == "routed"
+        assert tier["template"] == "web_search"
+        # The sentence to say arrives with the tier, before the lines are run.
+        assert tier["spoken"] == "Searching Google for best pizza in chicago."
+        lines = events[2][1]["lines"]
+        assert lines == ['open "https://www.google.com/search?q=best+pizza+in+chicago"']
+        done = events[3][1]
+        assert done["mode"] == "routed"
+        assert done["lines"] == lines
+        assert done["executed"] == lines
+        assert done["spoken"] == "Searching Google for best pizza in chicago."
+
+
+def test_skydive_stream_speaks_up_before_a_planner_runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("WTP_SKYDIVE_PROVIDER", "fake:demo")
+    with make_client(tmp_path) as client:
+        claim(client)
+        events = read_events(
+            client.post("/api/skydive/stream", json={"text": "summarize my inbox"})
+        )
+        assert [name for name, _ in events] == ["heard", "tier", "lines", "done"]
+        assert events[1][1]["mode"] == "needs_model"
+        assert events[1][1]["spoken"] == "Thinking about that."
+        done = events[3][1]
+        assert done["mode"] == "planned"
+        assert done["spoken"].startswith("The plan has")
+
+
+def test_skydive_stream_needs_a_model_without_a_planner(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        events = read_events(
+            client.post("/api/skydive/stream", json={"text": "summarize my inbox"})
+        )
+        # Nothing to run, so no lines event: heard, tier, done.
+        assert [name for name, _ in events] == ["heard", "tier", "done"]
+        expected = "I don't know that one yet, and no model is set up on this desk."
+        assert events[1][1]["spoken"] == expected
+        assert events[2][1]["mode"] == "needs_model"
+        assert events[2][1]["spoken"] == expected
+
+
+def test_skydive_stream_requires_sign_in(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.post("/api/skydive/stream", json={"text": "scroll down"}).status_code == 401
 
 
 def test_profile_rejects_unknown_fields_and_requires_sign_in(tmp_path):

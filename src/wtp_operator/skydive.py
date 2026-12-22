@@ -83,6 +83,22 @@ class SkydiveResult:
         return self.mode in ("instant", "routed", "planned", "needs_model")
 
 
+@dataclass(frozen=True)
+class Match:
+    """What the two model-free tiers read a phrase as, before planning.
+
+    ``mode`` is ``instant`` (the grammar matched), ``routed`` (a router
+    template matched), ``needs_model`` (neither did) or ``error``. ``intent``
+    is set for the two matched modes and ``template`` names the router template
+    that read a routed phrase.
+    """
+
+    mode: str
+    intent: fi.Intent | None = None
+    template: str = ""
+    error: str = ""
+
+
 @runtime_checkable
 class Executor(Protocol):
     """Runs one parsed command. Implementations move the real mouse/keyboard
@@ -152,8 +168,16 @@ class SkydiveEngine:
         neither tier read the phrase, and the caller should hand ``text`` to
         the planner instead.
         """
+        return self.compile_match(self.classify(text), text, execute=execute)
+
+    def classify(self, text: str) -> Match:
+        """Read ``text`` with the grammar, then the router — no planning, no execution.
+
+        A caller can announce the tier before the command lines exist, which is
+        what the desk does to speak up while a planner is still working.
+        """
         if not isinstance(text, str) or not text.strip():
-            return SkydiveResult(mode="error", text=text, error="empty request")
+            return Match(mode="error", error="empty request")
 
         try:
             intent = fi.match(
@@ -164,20 +188,29 @@ class SkydiveEngine:
                 app=self.app,
             )
         except fi.InstantError as exc:
-            return SkydiveResult(mode="error", text=text, error=str(exc))
+            return Match(mode="error", error=str(exc))
+        if intent is not None:
+            return Match(mode="instant", intent=intent)
 
-        template = ""
-        if intent is None:
-            routed = self.router.route(text, platform=self.platform, app=self.app)
-            if routed is None:
-                return SkydiveResult(mode="needs_model", text=text)
-            intent = routed.intent
-            template = routed.template
+        routed = self.router.route(text, platform=self.platform, app=self.app)
+        if routed is None:
+            return Match(mode="needs_model")
+        return Match(mode="routed", intent=routed.intent, template=routed.template)
+
+    def compile_match(self, match: Match, text: str, *, execute: bool = True) -> SkydiveResult:
+        """Plan, validate and (when ``execute``) run the commands ``match`` read."""
+        if match.mode in ("error", "needs_model"):
+            return SkydiveResult(mode=match.mode, text=text, error=match.error)
+        intent = match.intent
+        if intent is None:  # instant and routed always carry one
+            return SkydiveResult(mode="error", text=text, error="nothing to plan")
 
         try:
             lines = fi.plan(intent, self.width, self.height, self.pointer)
         except fi.InstantError as exc:
-            return SkydiveResult(mode="error", text=text, template=template, error=str(exc))
+            return SkydiveResult(
+                mode="error", text=text, template=match.template, error=str(exc)
+            )
 
         parsed = self._parse_lines(lines)
         commands = [p for p in parsed if isinstance(p, fc.Command)]
@@ -188,7 +221,7 @@ class SkydiveEngine:
                 text=text,
                 lines=lines,
                 commands=commands,
-                template=template,
+                template=match.template,
                 error=rejected[0].reason,
             )
 
@@ -200,12 +233,12 @@ class SkydiveEngine:
             self._remember_scroll(commands)
 
         return SkydiveResult(
-            mode="routed" if template else "instant",
+            mode="routed" if match.template else "instant",
             text=text,
             lines=lines,
             commands=commands,
             executed=executed,
-            template=template,
+            template=match.template,
         )
 
     def set_frame(self, width: int, height: int) -> None:

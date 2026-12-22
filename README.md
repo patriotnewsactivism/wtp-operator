@@ -79,15 +79,24 @@ What is wired today:
 - **Skydive session** (`SkydiveSession`) — ties capture + instant commands +
   streaming + executor + planner into one loop for the `needs_model` path.
 - **Phone desk card** — the remote desk's dashboard has a **Skydive** card:
-  type a request and `POST /api/skydive` runs it through the same engine
+  say or type a request and `POST /api/skydive/stream` runs it through the same engine
   (grammar, then router, then planner) and shows the command lines. It is a
   dry run — the desk has no act backend, so nothing is sent to a computer. Set
   `WTP_SKYDIVE_PROVIDER` (e.g. `fake:demo` offline, or `openai:<model>` with
   `OPENAI_API_KEY`) to plan what neither tier recognises there too; without it
   those come back as needing a model.
 
-Still to wire for full Skydive parity: microphone input (freefall's `audio/`
-stack needs an STT build) and on-screen annotations (`freefall.draw`).
+  The stream is server-sent events — `heard`, `tier`, `lines`, `done` — so the
+  card fills in as soon as the grammar or router resolves instead of waiting for
+  a planner. Every result carries one spoken sentence
+  (`wtp_operator/skydive_voice.py`, e.g. "Searching Google for best pizza in
+  chicago."), shown as **Understood** and read out with the browser's speech
+  synthesis; the **Voice replies** toggle silences it and the **Speak** button
+  runs a phrase as soon as you stop talking.
+
+Still to wire for full Skydive parity: freefall's own `audio/` stack (on-device
+STT — the desk card uses the browser's speech recognition instead) and
+on-screen annotations (`freefall.draw`).
 
 ## Quick Start (Windows)
 

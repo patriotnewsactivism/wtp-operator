@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import secrets
 import time
@@ -12,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -31,6 +32,7 @@ from wtp_operator.remote.security import (
 )
 from wtp_operator.remote.store import Store
 from wtp_operator.skydive import DryRunExecutor, SkydiveEngine, SkydiveResult, run_plan
+from wtp_operator.skydive_voice import spoken_for_tier, spoken_summary
 
 COOKIE_NAME = "wtp_remote_session"
 SESSION_TTL = 60 * 60 * 24 * 30
@@ -311,37 +313,45 @@ def create_app(
             app.state.skydive_engines[key] = engine
         return engine
 
-    @app.post("/api/skydive", dependencies=[Depends(require_phone)])
-    async def skydive(body: SkydiveBody) -> dict:
-        """Run a typed request through the grammar, the router, then the planner.
+    async def skydive_device(device_id: str | None) -> dict | None:
+        if not device_id:
+            return None
+        device = await store.get_device(device_id)
+        if device is None:
+            raise HTTPException(status_code=404, detail="That computer is not paired")
+        return device
 
-        The desk has no act backend of its own, so this is always a dry run: the
-        command lines are validated and returned, never sent to a computer.
-        """
-        platform = None
-        device_name = None
-        if body.device_id:
-            device = await store.get_device(body.device_id)
-            if device is None:
-                raise HTTPException(status_code=404, detail="That computer is not paired")
-            platform = SKYDIVE_PLATFORMS.get(device["target"])
-            device_name = device["name"]
-        engine = skydive_engine(body.device_id, platform)
-        result = engine.process(body.text)
-        provider = os.environ.get("WTP_SKYDIVE_PROVIDER") or None
-        if result.mode == "needs_model" and provider:
-            try:
-                from wtp_operator.skydive_planner import ModelPlanner
+    def skydive_target(device: dict | None) -> tuple[str | None, str | None]:
+        if device is None:
+            return None, None
+        return SKYDIVE_PLATFORMS.get(device["target"]), device["name"]
 
-                planner = ModelPlanner(
-                    provider, width=engine.width, height=engine.height, platform=engine.platform
-                )
-                lines = await planner.plan_async(body.text)
-            except Exception as exc:  # unreachable provider, missing key, bad spec
-                result = SkydiveResult(mode="error", text=body.text, error=str(exc))
-            else:
-                if lines:
-                    result = run_plan(engine, body.text, lines)
+    async def plan_when_needed(
+        engine: SkydiveEngine, text: str, result: SkydiveResult, provider: str | None
+    ) -> SkydiveResult:
+        """Send a phrase neither local tier read to the configured planner."""
+        if result.mode != "needs_model" or not provider:
+            return result
+        try:
+            from wtp_operator.skydive_planner import ModelPlanner
+
+            planner = ModelPlanner(
+                provider, width=engine.width, height=engine.height, platform=engine.platform
+            )
+            lines = await planner.plan_async(text)
+        except Exception as exc:  # unreachable provider, missing key, bad spec
+            return SkydiveResult(mode="error", text=text, error=str(exc))
+        if not lines:
+            return result
+        return run_plan(engine, text, lines)
+
+    def skydive_payload(
+        result: SkydiveResult,
+        *,
+        platform: str | None,
+        device_name: str | None,
+        provider: str | None,
+    ) -> dict:
         return {
             "mode": result.mode,
             "text": result.text,
@@ -353,7 +363,71 @@ def create_app(
             "device_name": device_name,
             "provider": provider,
             "dry_run": True,
+            # What the phone reads out, and what it shows as understood.
+            "spoken": spoken_summary(result, provider=provider),
         }
+
+    @app.post("/api/skydive", dependencies=[Depends(require_phone)])
+    async def skydive(body: SkydiveBody) -> dict:
+        """Run a typed request through the grammar, the router, then the planner.
+
+        The desk has no act backend of its own, so this is always a dry run: the
+        command lines are validated and returned, never sent to a computer.
+        """
+        platform, device_name = skydive_target(await skydive_device(body.device_id))
+        engine = skydive_engine(body.device_id, platform)
+        provider = os.environ.get("WTP_SKYDIVE_PROVIDER") or None
+        result = await plan_when_needed(engine, body.text, engine.process(body.text), provider)
+        return skydive_payload(
+            result, platform=platform, device_name=device_name, provider=provider
+        )
+
+    @app.post("/api/skydive/stream", dependencies=[Depends(require_phone)])
+    async def skydive_stream(body: SkydiveBody) -> StreamingResponse:
+        """The same pipeline as ``/api/skydive``, sent as server-sent events.
+
+        The desk is voice-first, so the phone hears the tier the moment the
+        grammar or router reads the phrase instead of waiting for a planner:
+        ``heard``, then ``tier`` (with the sentence to say now), ``lines`` and
+        ``done``.
+        """
+        platform, device_name = skydive_target(await skydive_device(body.device_id))
+        engine = skydive_engine(body.device_id, platform)
+        provider = os.environ.get("WTP_SKYDIVE_PROVIDER") or None
+
+        async def events():
+            def frame(name: str, data: dict) -> str:
+                return f"event: {name}\ndata: {json.dumps(data)}\n\n"
+
+            yield frame("heard", {"text": body.text})
+            match = engine.classify(body.text)
+            # Plan and validate once without running anything, so the phone can
+            # say what it understood the instant the tier is known.
+            local = engine.compile_match(match, body.text, execute=False)
+            spoken_now = (
+                spoken_summary(local, provider=provider)
+                if local.lines
+                else spoken_for_tier(match.mode, provider=bool(provider))
+            )
+            yield frame(
+                "tier",
+                {"mode": match.mode, "template": match.template, "spoken": spoken_now},
+            )
+            result = await plan_when_needed(
+                engine, body.text, engine.compile_match(match, body.text), provider
+            )
+            payload = skydive_payload(
+                result, platform=platform, device_name=device_name, provider=provider
+            )
+            if payload["lines"]:
+                yield frame("lines", {"lines": payload["lines"], "spoken": payload["spoken"]})
+            yield frame("done", payload)
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/api/pairings", dependencies=[Depends(require_phone)])
     async def create_pairing(body: PairingBody) -> dict:

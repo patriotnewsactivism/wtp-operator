@@ -25,10 +25,14 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
   so the hub can never ask for anything `desktop_actions.run_action` would refuse.
 - Agent tokens are per-computer bearer tokens (hashed at rest); the phone uses an
   HMAC-signed, HttpOnly session cookie.
-- The dashboard's **Skydive** card posts to `/api/skydive`, which runs the text
-  through `wtp_operator.skydive` (one engine per computer, so "again" repeats
-  that desk's last scroll) and returns the command lines. It is always a dry
-  run: the hub has no act backend. The engine tries the instant grammar, then
+- The dashboard's **Skydive** card posts to `/api/skydive/stream`, which runs the
+  text through `wtp_operator.skydive` (one engine per computer, so "again"
+  repeats that desk's last scroll) and streams `heard`, `tier`, `lines`, `done`
+  as server-sent events; `/api/skydive` is the same pipeline in one JSON body.
+  Both are always a dry run: the hub has no act backend. Each result carries a
+  `spoken` sentence (`wtp_operator/skydive_voice.py`); the card shows it as
+  Understood, reads it out with browser speech synthesis (toggle) and its Speak
+  button uses the browser's speech recognition. The engine tries the instant grammar, then
   the router tier (`wtp_operator/router.py`: phrase templates with slots, e.g.
   "google best pizza in chicago", "scroll to the top"), and only what neither
   reads is planned — and only when `WTP_SKYDIVE_PROVIDER` is set; otherwise it

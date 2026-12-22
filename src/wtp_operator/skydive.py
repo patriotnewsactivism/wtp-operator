@@ -366,6 +366,22 @@ class Planner(Protocol):
     def plan(self, request: str, frame: Any) -> list[str]: ...
 
 
+def run_plan(engine: SkydiveEngine, text: str, lines: list[str]) -> SkydiveResult:
+    """Run planner-written command lines through ``engine``'s executor."""
+    runner = StreamRunner(engine)
+    runner.feed("\n".join(lines) + "\n")
+    runner.flush()
+    if runner.rejected is not None:
+        return SkydiveResult(
+            mode="error",
+            text=text,
+            lines=lines,
+            executed=runner.executed,
+            error=runner.rejected.reason,
+        )
+    return SkydiveResult(mode="planned", text=text, lines=lines, executed=runner.executed)
+
+
 @dataclass
 class SkydiveSession:
     """The skydive loop: change-gated capture, instant commands, streaming act.
@@ -392,18 +408,5 @@ class SkydiveSession:
         if result.mode == "needs_model" and self.planner is not None:
             lines = list(self.planner.plan(text, self.last_frame) or [])
             if lines:
-                runner = StreamRunner(self.engine)
-                runner.feed("\n".join(lines) + "\n")
-                runner.flush()
-                if runner.rejected is not None:
-                    return SkydiveResult(
-                        mode="error",
-                        text=text,
-                        lines=lines,
-                        executed=runner.executed,
-                        error=runner.rejected.reason,
-                    )
-                return SkydiveResult(
-                    mode="planned", text=text, lines=lines, executed=runner.executed
-                )
+                return run_plan(self.engine, text, lines)
         return result

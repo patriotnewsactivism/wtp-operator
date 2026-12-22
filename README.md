@@ -66,10 +66,15 @@ What is wired today:
   ...); nothing is passed in code.
 - **Skydive session** (`SkydiveSession`) — ties capture + instant commands +
   streaming + executor + planner into one loop for the `needs_model` path.
+- **Phone desk card** — the remote desk's dashboard has a **Skydive** card:
+  type a request and `POST /api/skydive` runs it through the same engine and
+  shows the command lines. It is a dry run — the desk has no act backend, so
+  nothing is sent to a computer. Set `WTP_SKYDIVE_PROVIDER` (e.g. `fake:demo`
+  offline, or `openai:<model>` with `OPENAI_API_KEY`) to plan non-instant
+  requests there too; without it they come back as needing a model.
 
 Still to wire for full Skydive parity: microphone input (freefall's `audio/`
-stack needs an STT build), on-screen annotations (`freefall.draw`), and the
-remote desk's phone UI, which does not expose skydive commands yet.
+stack needs an STT build) and on-screen annotations (`freefall.draw`).
 
 ## Quick Start (Windows)
 

@@ -13,6 +13,9 @@
     session: null,
     overview: null,
     drafts: {},
+    skydiveText: "",
+    skydiveResult: null,
+    skydiveBusy: false,
     modalOpen: false,
     pollTimer: null,
     closeDesktop: null,
@@ -300,11 +303,94 @@
       </div>`;
   }
 
+  function skydiveResultMarkup() {
+    const result = state.skydiveResult;
+    if (!result) {
+      return `<p class="voice-examples">Nothing run yet. Instant commands answer without a model.</p>`;
+    }
+    if (result.error) return `<p class="error">${esc(result.error)}</p>`;
+    const lines = (result.executed && result.executed.length ? result.executed : result.lines) || [];
+    const badge = {
+      instant: "Instant command",
+      planned: "Planned by model",
+      needs_model: "Needs a model",
+    }[result.mode] || result.mode;
+    const request = `<p class="skydive-request">“${esc(result.text)}”</p>`;
+    if (result.mode === "needs_model") {
+      const why = result.provider
+        ? "the planner returned no command lines"
+        : "no model provider is configured on this desk, so it was not planned";
+      return `${request}<p class="voice-state">${esc(badge)} — this is not an instant command, and ${esc(why)}.</p>`;
+    }
+    const target = result.device_name ? ` for ${esc(result.device_name)}` : "";
+    const count = `${lines.length} command${lines.length === 1 ? "" : "s"}`;
+    return `${request}
+      <p class="voice-state">${esc(badge)} · dry run, ${esc(count)} prepared${target}</p>
+      <pre class="cmd">${esc(lines.join("\n"))}</pre>`;
+  }
+
+  function skydiveCard() {
+    const device = (state.overview.devices || [])[0];
+    const examples = ["scroll down", "press enter", "type hello", "double click"];
+    return `
+      <section class="card voice-hint skydive">
+        <div class="voice-hint-head">
+          <h3>Skydive</h3>
+          <span class="badge">freefall${device ? ` · ${esc(device.name)}` : ""}</span>
+        </div>
+        <p>Type what should happen. Instant commands run through the freefall engine with no
+           model; anything else goes to the planner.</p>
+        <form id="skydive-form">
+          <div class="field">
+            <label for="skydive-text">What should happen?</label>
+            <input id="skydive-text" data-skydive-text type="text" maxlength="2000"
+                   autocomplete="off" spellcheck="false" placeholder="scroll down"
+                   value="${esc(state.skydiveText)}" />
+          </div>
+          <div class="desktop-toolbar">
+            <button class="btn primary" type="submit"${state.skydiveBusy ? " disabled" : ""}>${state.skydiveBusy ? "Running…" : "Run"}</button>
+            ${examples.map((text) => `<button class="btn" type="button" data-act="skydive-example"
+              data-text="${esc(text)}">${esc(text)}</button>`).join("")}
+          </div>
+        </form>
+        <div data-skydive-result>${skydiveResultMarkup()}</div>
+      </section>`;
+  }
+
+  async function runSkydive(text) {
+    const request = String(text || "").trim();
+    if (!request) {
+      toast("Type what should happen first", true);
+      return;
+    }
+    if (state.skydiveBusy) return;
+    const device = (state.overview.devices || [])[0];
+    state.skydiveText = request;
+    state.skydiveBusy = true;
+    renderDashboard();
+    try {
+      state.skydiveResult = await api("/api/skydive", {
+        method: "POST",
+        body: { text: request, device_id: device ? device.id : null },
+      });
+      state.skydiveText = "";
+    } catch (error) {
+      state.skydiveResult = {
+        mode: "error", text: request, error: error.message, lines: [], executed: [],
+      };
+    } finally {
+      state.skydiveBusy = false;
+      renderDashboard();
+    }
+  }
+
   function renderDashboard() {
     if (!state.overview || state.screen !== "dashboard") return;
     const { devices, commands } = state.overview;
     const focused = document.activeElement;
     const focusKey = focused && focused.dataset && focused.dataset.draftFor;
+    const skydiveFocus = focused && focused.dataset && focused.dataset.skydiveText !== undefined;
+    const skydiveCaret = skydiveFocus ? focused.selectionStart : null;
 
     const deviceMarkup = devices.length
       ? devices.map(deviceCard).join("")
@@ -325,6 +411,7 @@
         <p class="voice-examples">“click 640 360” · “double click” · “type my email” ·
            “press enter” · “scroll down” · “fill my details” · “solve the captcha”</p>
       </section>
+      ${skydiveCard()}
       <section>
         <div class="section-head">
           <h2>Computers</h2>
@@ -347,6 +434,19 @@
           restored.setSelectionRange(length, length);
         } catch (_) {
           /* number inputs ignore selection */
+        }
+      }
+    }
+
+    if (skydiveFocus) {
+      const restored = view.querySelector("[data-skydive-text]");
+      if (restored) {
+        restored.focus();
+        const caret = skydiveCaret ?? restored.value.length;
+        try {
+          restored.setSelectionRange(caret, caret);
+        } catch (_) {
+          /* ignore */
         }
       }
     }
@@ -601,6 +701,11 @@
       return;
     }
 
+    if (act === "skydive-example") {
+      await runSkydive(trigger.dataset.text);
+      return;
+    }
+
     if (act === "send") {
       await sendAction(deviceId, trigger.dataset.action, null);
       return;
@@ -637,9 +742,18 @@
     }
   });
 
+  view.addEventListener("submit", (event) => {
+    if (event.target.id !== "skydive-form") return;
+    event.preventDefault();
+    const field = view.querySelector("[data-skydive-text]");
+    runSkydive(field ? field.value : "");
+  });
+
   view.addEventListener("input", (event) => {
     const input = event.target.closest("[data-draft-for]");
     if (input) state.drafts[input.dataset.draftFor] = input.value;
+    const skydive = event.target.closest("[data-skydive-text]");
+    if (skydive) state.skydiveText = skydive.value;
   });
 
   logoutBtn.addEventListener("click", async () => {

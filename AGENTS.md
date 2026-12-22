@@ -25,6 +25,11 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
   so the hub can never ask for anything `desktop_actions.run_action` would refuse.
 - Agent tokens are per-computer bearer tokens (hashed at rest); the phone uses an
   HMAC-signed, HttpOnly session cookie.
+- The dashboard's **Skydive** card posts to `/api/skydive`, which runs the text
+  through `wtp_operator.skydive` (one engine per computer, so "again" repeats
+  that desk's last scroll) and returns the command lines. It is always a dry
+  run: the hub has no act backend. Non-instant requests are planned only when
+  `WTP_SKYDIVE_PROVIDER` is set; otherwise they return `needs_model`.
 - Preset info is stored once in the hub's `settings` table and fetched by an agent at
   session start (`GET /api/agent/profile`). `remote/intents.py` parses plain-language
   desktop steps; `remote/operator.py` executes them on any desktop adapter. A sentence

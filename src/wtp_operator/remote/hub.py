@@ -30,12 +30,16 @@ from wtp_operator.remote.security import (
     verify_pin,
 )
 from wtp_operator.remote.store import Store
+from wtp_operator.skydive import DryRunExecutor, SkydiveEngine, SkydiveResult, run_plan
 
 COOKIE_NAME = "wtp_remote_session"
 SESSION_TTL = 60 * 60 * 24 * 30
 ONLINE_WINDOW = 45  # seconds since last poll before a computer is shown offline
 LOGIN_WINDOW = 300  # seconds
 LOGIN_ATTEMPTS = 10
+
+# Which freefall shortcut set a paired computer's target plans against.
+SKYDIVE_PLATFORMS = {"windows": "windows", "mac-mini": "macos", "linux-mint": "linux"}
 
 WEB_DIR = Path(__file__).parent / "web"
 DEFAULT_DATA_DIR = Path(os.environ.get("WTP_REMOTE_DATA_DIR", "~/.wtp-remote")).expanduser()
@@ -71,6 +75,11 @@ class ReportBody(BaseModel):
 
 class ProfileBody(BaseModel):
     fields: dict[str, str] = Field(default_factory=dict)
+
+
+class SkydiveBody(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    device_id: str | None = None
 
 
 # --- app factory --------------------------------------------------------
@@ -121,6 +130,7 @@ def create_app(
     app.state.store = store
     app.state.demo = bool(demo)
     app.state.attempts = {}
+    app.state.skydive_engines = {}
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
@@ -291,6 +301,58 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         command = await store.create_command(device["id"], body.action, body.draft_id)
         return {"ok": True, "command": command}
+
+    def skydive_engine(device_id: str | None, platform: str | None) -> SkydiveEngine:
+        # One engine per computer so "again" repeats that desk's last scroll.
+        key = device_id or "desk"
+        engine = app.state.skydive_engines.get(key)
+        if engine is None:
+            engine = SkydiveEngine(platform=platform, executor=DryRunExecutor())
+            app.state.skydive_engines[key] = engine
+        return engine
+
+    @app.post("/api/skydive", dependencies=[Depends(require_phone)])
+    async def skydive(body: SkydiveBody) -> dict:
+        """Run a typed request through the freefall instant path, then the planner.
+
+        The desk has no act backend of its own, so this is always a dry run: the
+        command lines are validated and returned, never sent to a computer.
+        """
+        platform = None
+        device_name = None
+        if body.device_id:
+            device = await store.get_device(body.device_id)
+            if device is None:
+                raise HTTPException(status_code=404, detail="That computer is not paired")
+            platform = SKYDIVE_PLATFORMS.get(device["target"])
+            device_name = device["name"]
+        engine = skydive_engine(body.device_id, platform)
+        result = engine.process(body.text)
+        provider = os.environ.get("WTP_SKYDIVE_PROVIDER") or None
+        if result.mode == "needs_model" and provider:
+            try:
+                from wtp_operator.skydive_planner import ModelPlanner
+
+                planner = ModelPlanner(
+                    provider, width=engine.width, height=engine.height, platform=engine.platform
+                )
+                lines = await planner.plan_async(body.text)
+            except Exception as exc:  # unreachable provider, missing key, bad spec
+                result = SkydiveResult(mode="error", text=body.text, error=str(exc))
+            else:
+                if lines:
+                    result = run_plan(engine, body.text, lines)
+        return {
+            "mode": result.mode,
+            "text": result.text,
+            "lines": result.lines,
+            "executed": result.executed,
+            "error": result.error,
+            "platform": platform,
+            "device_name": device_name,
+            "provider": provider,
+            "dry_run": True,
+        }
 
     @app.post("/api/pairings", dependencies=[Depends(require_phone)])
     async def create_pairing(body: PairingBody) -> dict:

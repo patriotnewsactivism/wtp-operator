@@ -10,7 +10,6 @@ import pytest
 from wtp_operator.skydive import (
     DryRunExecutor,
     FreefallActExecutor,
-    NvidiaDecision8bPlanner,
     SkydiveEngine,
     SkydiveResult,
     SkydiveSession,
@@ -79,6 +78,7 @@ class TestNeedsModel:
     )
     def test_multi_part_or_tasky_requests_go_to_model(self, text):
         result = _engine().process(text)
+        assert result.mode == "needs_model"
         assert result.text == text
 
 
@@ -280,33 +280,18 @@ class TestSkydiveSession:
             engine=engine, planner=_ScriptedPlanner(['click 10 20', 'type "hi"'])
         )
         result = session.handle("summarize my inbox and send it to hank")
-        assert result.mode == "instant"
+        assert result.mode == "planned"
         assert result.executed == ['click 10 20', 'type "hi"']
 
     def test_needs_model_without_planner(self):
         engine = _engine()
         session = SkydiveSession(engine=engine)
         result = session.handle("summarize my inbox and send it to hank")
+        assert result.mode == "needs_model"
+        assert engine.executor.executed == []
 
     def test_grab_can_be_disabled(self):
         engine = _engine()
         session = SkydiveSession(engine=engine, capture=_FakeCapture())
         session.handle("scroll down", grab=False)
         assert session.last_frame is None
-
-
-class TestNvidiaDecision8bPlanner:
-    """Concrete planner wrapping Nemotron Decision 8B via the systemone API."""
-
-    def test_planner_returns_empty_for_overwrite_review(self):
-        """When the state contains 'overwrite' and 'review', planner defers to model."""
-        planner = NvidiaDecision8bPlanner(api_key="")
-        result = planner.plan("Proposed tool action: overwrite the approved report.\nThe new report has not been reviewed and the current version has no backup.")
-        # Mapping rule: overwrite+review -> empty list -> needs_model
-        assert result == []
-
-    def test_planner_returns_empty_fallback(self):
-        """Fallback when state doesn't match any rule."""
-        planner = NvidiaDecision8bPlanner(api_key="")
-        result = planner.plan("some generic request text")
-        assert result == []

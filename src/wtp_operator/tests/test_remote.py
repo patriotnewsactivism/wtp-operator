@@ -243,6 +243,72 @@ def test_profile_is_saved_for_the_phone_and_delivered_to_the_agent(tmp_path):
         assert client.get("/api/agent/profile", headers=server_headers).status_code == 403
 
 
+def test_skydive_runs_an_instant_command_without_a_model(tmp_path):
+    with make_client(tmp_path, demo=True) as client:
+        claim(client)
+        device = client.get("/api/overview").json()["devices"][0]
+        result = client.post(
+            "/api/skydive", json={"text": "scroll down", "device_id": device["id"]}
+        )
+        assert result.status_code == 200
+        body = result.json()
+        assert body["mode"] == "instant"
+        assert body["platform"] == "windows"
+        assert body["device_name"] == "Studio PC (demo)"
+        assert body["dry_run"] is True
+        assert body["lines"] and body["executed"] == body["lines"]
+
+        # The desk keeps one engine per computer, so "again" repeats that scroll.
+        again = client.post(
+            "/api/skydive", json={"text": "again", "device_id": device["id"]}
+        ).json()
+        assert again["mode"] == "instant"
+        assert again["lines"] == body["lines"]
+
+
+def test_skydive_plans_against_the_computers_shortcuts(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        mac = pair_device(client, "Mac mini", "mac-mini")
+        body = client.post(
+            "/api/skydive", json={"text": "zoom in", "device_id": mac["device_id"]}
+        ).json()
+        assert body["mode"] == "instant"
+        assert body["platform"] == "macos"
+        assert body["lines"] == ["press cmd+="]
+
+
+def test_skydive_reports_that_a_task_needs_a_model(tmp_path):
+    with make_client(tmp_path) as client:
+        claim(client)
+        body = client.post("/api/skydive", json={"text": "summarize my inbox"}).json()
+        assert body["mode"] == "needs_model"
+        assert body["provider"] is None
+        assert body["lines"] == []
+
+
+def test_skydive_plans_with_a_configured_provider(tmp_path, monkeypatch):
+    monkeypatch.setenv("WTP_SKYDIVE_PROVIDER", "fake:demo")
+    with make_client(tmp_path) as client:
+        claim(client)
+        body = client.post("/api/skydive", json={"text": "summarize my inbox"}).json()
+        assert body["mode"] == "planned"
+        assert body["provider"] == "fake:demo"
+        assert body["executed"] and body["executed"] == body["lines"]
+
+
+def test_skydive_rejects_unknown_computers_and_requires_sign_in(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.post("/api/skydive", json={"text": "scroll down"}).status_code == 401
+        claim(client)
+        assert (
+            client.post(
+                "/api/skydive", json={"text": "scroll down", "device_id": "not-a-device"}
+            ).status_code
+            == 404
+        )
+
+
 def test_profile_rejects_unknown_fields_and_requires_sign_in(tmp_path):
     with make_client(tmp_path) as client:
         assert client.get("/api/profile").status_code == 401

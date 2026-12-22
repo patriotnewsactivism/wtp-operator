@@ -30,8 +30,12 @@ wtp-operator skydive "scroll down"
 wtp-operator skydive "type hello world"
 wtp-operator skydive --interactive
 
-# Anything the instant matcher does not recognise is reported for the planner
-wtp-operator skydive "summarize my inbox"        # -> needs model
+# Anything the instant matcher does not recognise goes to the planner. With
+# --provider a model writes the freefall command lines; without one the request
+# is only reported as needing a model.
+wtp-operator skydive "summarize my inbox"                    # -> needs model
+wtp-operator skydive --provider fake:demo "summarize my inbox"   # planned offline
+wtp-operator skydive --provider openai-compatible:qwen3.5-4b "summarize my inbox"
 
 # Live execution injects real mouse/keyboard (Windows/macOS + the skydive extra)
 pip install -e ".[skydive]"
@@ -52,13 +56,25 @@ What is wired today:
 - **Change-gated screen capture** (`wtp_operator/skydive_capture.py`) — freefall's
   capture stack; a still screen produces no new frame, so the planner is only
   invoked when something changed (`ScreenCapture`). Needs the `skydive` extra.
+- **Model planner** (`wtp_operator/skydive_planner.py`) — completes the
+  `needs_model` path: freefall's own planner prompt is sent to any freefall
+  provider (`--provider openai:<model>`, `anthropic:<model>`,
+  `openai-compatible:<model>` for a local llama.cpp/vLLM server, or `fake:demo`
+  offline), and the command lines it writes are validated by freefall's line
+  parser before they run (`ModelPlanner`). Keys come from the environment the
+  way freefall reads them (`OPENAI_API_KEY`, `FREEFALL_OPENAI_COMPATIBLE_KEY`,
+  ...); nothing is passed in code.
 - **Skydive session** (`SkydiveSession`) — ties capture + instant commands +
-  streaming + executor into one loop, with a pluggable `Planner` hook for the
-  `needs_model` path.
+  streaming + executor + planner into one loop for the `needs_model` path.
+- **Phone desk card** — the remote desk's dashboard has a **Skydive** card:
+  type a request and `POST /api/skydive` runs it through the same engine and
+  shows the command lines. It is a dry run — the desk has no act backend, so
+  nothing is sent to a computer. Set `WTP_SKYDIVE_PROVIDER` (e.g. `fake:demo`
+  offline, or `openai:<model>` with `OPENAI_API_KEY`) to plan non-instant
+  requests there too; without it they come back as needing a model.
 
-Still to wire for full Skydive parity: a concrete planner that emits freefall
-command lines for the `needs_model` path (needs a model endpoint), microphone
-input, and on-screen annotations.
+Still to wire for full Skydive parity: microphone input (freefall's `audio/`
+stack needs an STT build) and on-screen annotations (`freefall.draw`).
 
 ## Quick Start (Windows)
 

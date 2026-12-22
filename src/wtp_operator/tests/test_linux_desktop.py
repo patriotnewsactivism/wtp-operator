@@ -95,6 +95,8 @@ def test_scroll_is_bounded(desktop):
 
 
 def test_frame_is_a_bounded_jpeg_and_fails_if_session_locks(desktop, monkeypatch):
+    # Pillow ships with the optional desktop extra, not the core install.
+    pytest.importorskip("PIL", reason="desktop extra (pillow) not installed")
     from PIL import Image, ImageGrab
 
     target, _ = desktop

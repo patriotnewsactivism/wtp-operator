@@ -51,6 +51,8 @@ class SkydiveResult:
 
     - ``instant``     an instant command matched; ``lines``/``commands`` hold it
                       and (when ``execute`` ran) ``executed`` lists what ran.
+    - ``planned``     no instant match, so a planner wrote the command lines;
+                      ``lines``/``executed`` hold them.
     - ``needs_model`` no instant match; the caller should send ``text`` to the
                       planner. ``text`` is returned unchanged.
     - ``error``       a matched instant command could not run here (for
@@ -67,7 +69,7 @@ class SkydiveResult:
 
     @property
     def ok(self) -> bool:
-        return self.mode in ("instant", "needs_model")
+        return self.mode in ("instant", "planned", "needs_model")
 
 
 @runtime_checkable
@@ -356,91 +358,28 @@ class Planner(Protocol):
 
     Implementations call a model with the request and the latest captured frame
     and return freefall command lines (one per line), or an empty list when the
-    request cannot be planned. Wiring a concrete planner is what completes the
-    ``needs_model`` path; until then non-instant requests are reported back.
+    request cannot be planned. :class:`wtp_operator.skydive_planner.ModelPlanner`
+    is the concrete one: it drives any freefall provider (``fake:demo`` works
+    offline) with freefall's own planner prompt.
     """
 
     def plan(self, request: str, frame: Any) -> list[str]: ...
 
 
-@dataclass
-class SkydiveSession:
-    """The skydive loop: change-gated capture, instant commands, streaming act."""
-
-    engine: SkydiveEngine
-    capture: Any | None = None
-    planner: Planner | None = None
-    last_frame: Any = None
-
-    def handle(self, text: str, *, grab: bool = True) -> SkydiveResult:
-        if grab and self.capture is not None:
-            frame = self.capture.capture_once()
-            if frame is not None:
-                self.last_frame = frame
-        result = self.engine.process(text)
-        if result.mode == "needs_model" and self.planner is not None:
-            lines = list(self.planner.plan(text, self.last_frame) or [])
-            if lines:
-                runner = StreamRunner(self.engine)
-                runner.feed("\n".join(lines) + "\n")
-                runner.flush()
-                return SkydiveResult(
-                    mode="instant", text=text, lines=lines, executed=runner.executed
-                )
-        return result
-
-
-class NvidiaDecision8bPlanner:
-    """Wrap the NVIDIA Decision 8B systemone API into the Skydive `Planner` protocol.
-
-    Calls ``https://integrate.api.nvidia.com/v1/systemone`` with model
-    ``nvidia/nemotron-3.5-decision-8b`` and your API key.  The API returns a
-    ``state`` string and optional ``questions`` for safety gate‑checking.  This
-    planner maps the ``state`` into freefall command lines or an empty list when
-    the model should defer to the planner (``needs_model``).
-
-    Set NVIDIA_API_KEY to enable the API call. Without a key, planning defers.
-    """
-
-    def __init__(
-        self,
-        api_key: str | None = None,
-        endpoint: str = "https://integrate.api.nvidia.com/v1/systemone",
-        model: str = "nvidia/nemotron-3.5-decision-8b",
-    ) -> None:
-        import os
-
-        self.api_key = api_key if api_key is not None else os.environ.get("NVIDIA_API_KEY", "")
-        self.endpoint = endpoint
-        self.model = model
-
-    def plan(self, request: str, frame: Any | None = None) -> list[str]:
-        """Call Decision 8B and map its output to freefall command lines."""
-        if not self.api_key:
-            return []
-
-        import httpx
-
-        payload = {
-            "model": self.model,
-            "state": request,
-        }
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
-        resp = httpx.post(self.endpoint, headers=headers, json=payload, timeout=30)
-        resp.raise_for_status()
-        data = resp.json()
-
-        state = data.get("state", "") or ""
-        # --- MAP THE STATE TO FREEFALL COMMAND LINES ---
-        # Design your own mapping rules.  Here's a minimal example:
-        if "overwrite" in state.lower() and "review" in state.lower():
-            # Model flags this as needing human approval first
-            return []  # → SkydiveSession will report needs_model
-        # Add more rules as you design them
-        return []  # fallback: no commands emitted
+def run_plan(engine: SkydiveEngine, text: str, lines: list[str]) -> SkydiveResult:
+    """Run planner-written command lines through ``engine``'s executor."""
+    runner = StreamRunner(engine)
+    runner.feed("\n".join(lines) + "\n")
+    runner.flush()
+    if runner.rejected is not None:
+        return SkydiveResult(
+            mode="error",
+            text=text,
+            lines=lines,
+            executed=runner.executed,
+            error=runner.rejected.reason,
+        )
+    return SkydiveResult(mode="planned", text=text, lines=lines, executed=runner.executed)
 
 
 @dataclass
@@ -469,10 +408,5 @@ class SkydiveSession:
         if result.mode == "needs_model" and self.planner is not None:
             lines = list(self.planner.plan(text, self.last_frame) or [])
             if lines:
-                runner = StreamRunner(self.engine)
-                runner.feed("\n".join(lines) + "\n")
-                runner.flush()
-                return SkydiveResult(
-                    mode="instant", text=text, lines=lines, executed=runner.executed
-                )
+                return run_plan(self.engine, text, lines)
         return result

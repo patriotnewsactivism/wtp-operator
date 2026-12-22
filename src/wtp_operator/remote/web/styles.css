@@ -595,6 +595,12 @@ input.pin { font-family: var(--mono); letter-spacing: 0.25em; }
   color: #8fa0b3;
 }
 
+/* ---------- skydive ---------- */
+.skydive .field { margin: 14px 0 12px; }
+.skydive-request { margin: 12px 0 0; font-size: 13.5px; color: #c6d2df; }
+.skydive .voice-state { display: block; margin-top: 8px; }
+.skydive .cmd { margin: 8px 0 0; }
+
 .voice-bar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
 }

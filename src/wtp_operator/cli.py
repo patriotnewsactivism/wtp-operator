@@ -123,16 +123,30 @@ async def _interactive_loop(op: WTPOperator):
 @click.option("--width", default=1920, show_default=True, help="Frame width in pixels")
 @click.option("--height", default=1080, show_default=True, help="Frame height in pixels")
 @click.option("--live", is_flag=True, help="Execute instant commands for real (requires the skydive extra + a screen/act backend)")
+@click.option(
+    "--provider",
+    default=None,
+    envvar="WTP_SKYDIVE_PROVIDER",
+    help="Model provider for non-instant requests: openai:<model>, anthropic:<model>, "
+    "openai-compatible:<model> for a local server, or fake:demo offline (default: instant only)",
+)
 @click.pass_context
-def skydive(ctx, request, interactive, target_platform, app, width, height, live):
+def skydive(ctx, request, interactive, target_platform, app, width, height, live, provider):
     """Skydive mode: instant voice/screen commands via the freefall engine.
 
     Instant commands ("scroll down", "type hello", "open Firefox", "press
     control+s", "zoom in", "again") run with no model and no network. Anything
-    else is reported as needing the planner. Dry-run by default; pass --live to
-    execute for real once a capture/act backend is wired.
+    else goes to the planner: with --provider it is planned into freefall
+    command lines by that model, without one it is reported as needing a model.
+    Dry-run by default; pass --live to execute for real once a capture/act
+    backend is wired.
     """
-    from wtp_operator.skydive import DryRunExecutor, FreefallActExecutor, SkydiveEngine
+    from wtp_operator.skydive import (
+        DryRunExecutor,
+        FreefallActExecutor,
+        SkydiveEngine,
+        SkydiveSession,
+    )
 
     if live:
         try:
@@ -156,14 +170,26 @@ def skydive(ctx, request, interactive, target_platform, app, width, height, live
         executor=executor,
     )
 
+    planner = None
+    if provider:
+        from wtp_operator.skydive_planner import ModelPlanner
+
+        planner = ModelPlanner(provider, width=width, height=height, platform=target_platform)
+    session = SkydiveSession(engine=engine, planner=planner) if planner is not None else None
+
     def handle(text: str) -> None:
-        result = engine.process(text)
-        if result.mode == "instant":
+        try:
+            result = session.handle(text) if session is not None else engine.process(text)
+        except Exception as exc:  # a provider that cannot be reached, a bad key, a bad spec
+            console.print(f"[red]planner error[/red] [bold]{text!r}[/bold]: {exc}")
+            return
+        if result.mode in ("instant", "planned"):
             ran = ", ".join(result.executed) if result.executed else "; ".join(result.lines)
-            tag = "[green]ran[/green]" if live else "[green]instant (dry-run)[/green]"
+            tag = "[green]ran[/green]" if live else f"[green]{result.mode} (dry-run)[/green]"
             console.print(f"{tag} [bold]{text!r}[/bold] -> {ran}")
         elif result.mode == "needs_model":
-            console.print(f"[yellow]needs model[/yellow] [bold]{text!r}[/bold] -> send to planner")
+            why = "planner returned no command lines" if planner is not None else "send to planner"
+            console.print(f"[yellow]needs model[/yellow] [bold]{text!r}[/bold] -> {why}")
         else:
             console.print(f"[red]error[/red] [bold]{text!r}[/bold]: {result.error}")
 
@@ -192,6 +218,9 @@ def skydive(ctx, request, interactive, target_platform, app, width, height, live
             "  wtp-operator skydive \"scroll down\"",
             title="Skydive",
         ))
+
+    if planner is not None:
+        planner.close()
 
 
 @cli.command()

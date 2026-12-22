@@ -21,6 +21,10 @@
     skydiveTier: null,
     skydiveLines: [],
     skydiveListening: null,
+    skydiveVoiceWanted: false,
+    skydiveSpeaking: false,
+    skydiveVoiceFailures: 0,
+    skydiveVoiceTimer: null,
     voiceReply: readVoiceReply(),
     modalOpen: false,
     pollTimer: null,
@@ -83,19 +87,37 @@
   }
 
   // Speak one sentence. Voice replies are a bonus, never a blocker: a browser
-  // without speech support simply stays quiet.
+  // without speech support simply stays quiet. The mic stays shut while the desk
+  // talks, so it never hears its own reply, and opens again when the sentence ends.
+  let speechToken = 0;
   function voiceSay(text) {
     const sentence = String(text || "").trim();
     if (!sentence || !state.voiceReply) return;
     const synth = window.speechSynthesis;
     if (!synth || typeof window.SpeechSynthesisUtterance !== "function") return;
+    const token = ++speechToken;
+    let watchdog = null;
+    const done = () => {
+      if (token !== speechToken) return; // a newer reply owns the mic
+      if (watchdog) clearTimeout(watchdog);
+      state.skydiveSpeaking = false;
+      skydiveVoiceResume();
+    };
     try {
       synth.cancel();
       const utterance = new window.SpeechSynthesisUtterance(sentence);
       utterance.lang = "en-US";
       utterance.rate = 1.05;
+      utterance.onend = done;
+      utterance.onerror = done;
+      state.skydiveSpeaking = true;
+      // A browser with no voices can swallow the sentence without ever firing
+      // onend; the mic still re-opens instead of staying shut.
+      watchdog = setTimeout(done, 15000);
       synth.speak(utterance);
     } catch (_) {
+      if (watchdog) clearTimeout(watchdog);
+      state.skydiveSpeaking = false;
       /* the result stays on screen even when speaking fails */
     }
   }
@@ -386,7 +408,8 @@
           <h3>Skydive</h3>
           <span class="badge">freefall${device ? ` · ${esc(device.name)}` : ""}</span>
         </div>
-        <p>Say or type what should happen. Instant commands and known templates run through the
+        <p>Say or type what should happen. Tap <strong>Speak</strong> once and it keeps listening —
+           each phrase runs as you finish it. Instant commands and known templates run through the
            freefall engine with no model; anything else goes to the planner.</p>
         <form id="skydive-form">
           <div class="field">
@@ -397,9 +420,9 @@
           </div>
           <div class="desktop-toolbar">
             <button class="btn primary" type="submit"${state.skydiveBusy ? " disabled" : ""}>${state.skydiveBusy ? "Running…" : "Run"}</button>
-            <button class="btn${state.skydiveListening ? " listening" : ""}" type="button"
+            <button class="btn${state.skydiveVoiceWanted ? " listening" : ""}" type="button"
                     data-act="skydive-voice"
-                    aria-pressed="${state.skydiveListening ? "true" : "false"}">${state.skydiveListening ? "🎙 Listening…" : "🎙 Speak"}</button>
+                    aria-pressed="${state.skydiveVoiceWanted ? "true" : "false"}">${state.skydiveVoiceWanted ? "🎙 Listening…" : "🎙 Speak"}</button>
             <button class="btn" type="button" data-act="skydive-voice-reply"
                     aria-pressed="${state.voiceReply ? "true" : "false"}">${state.voiceReply ? "🔊 Voice replies on" : "🔇 Voice replies off"}</button>
             ${examples.map((text) => `<button class="btn" type="button" data-act="skydive-example"
@@ -410,46 +433,111 @@
       </section>`;
   }
 
+  // One tap starts a listening mode that stays open: every finished phrase runs,
+  // and the mic re-arms once the request and its spoken reply are done. Tapping
+  // again ends it. Nothing here needs a second tap per phrase.
   function skydiveVoice() {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Recognition) {
       toast("Voice input is not available in this browser — type it instead.", true);
       return;
     }
-    if (state.skydiveListening) {
-      try {
-        state.skydiveListening.stop();
-      } catch (_) {
-        /* already stopping */
-      }
+    if (state.skydiveVoiceWanted) {
+      skydiveVoiceStop();
       return;
     }
+    state.skydiveVoiceWanted = true;
+    state.skydiveVoiceFailures = 0;
+    renderDashboard();
+    skydiveListen();
+  }
+
+  function skydiveVoiceStop() {
+    state.skydiveVoiceWanted = false;
+    skydiveVoicePause();
+    renderDashboard();
+  }
+
+  // Drop the live recognition without changing the operator's intent.
+  function skydiveVoicePause() {
+    clearTimeout(state.skydiveVoiceTimer);
+    state.skydiveVoiceTimer = null;
+    const recognition = state.skydiveListening;
+    state.skydiveListening = null;
+    if (recognition) {
+      try {
+        recognition.abort();
+      } catch (_) {
+        /* already stopped */
+      }
+    }
+  }
+
+  // Re-open the mic as soon as nothing is running and the desk has stopped talking.
+  function skydiveVoiceResume() {
+    if (!state.skydiveVoiceWanted || state.skydiveListening) return;
+    if (state.skydiveBusy || state.skydiveSpeaking || state.screen !== "dashboard") return;
+    clearTimeout(state.skydiveVoiceTimer);
+    state.skydiveVoiceTimer = setTimeout(() => {
+      state.skydiveVoiceTimer = null;
+      skydiveListen();
+    }, 250);
+  }
+
+  function skydiveListen() {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition || !state.skydiveVoiceWanted || state.skydiveListening) return;
+    if (state.skydiveBusy || state.skydiveSpeaking) return;
     const recognition = new Recognition();
     recognition.lang = "en-US";
     recognition.interimResults = true;
-    recognition.continuous = false;
-    let finalText = "";
+    recognition.continuous = true;
     recognition.onresult = (event) => {
-      let text = "";
+      state.skydiveVoiceFailures = 0;
+      let finalText = "";
+      let interimText = "";
       for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        text += event.results[index][0].transcript;
+        const result = event.results[index];
+        if (result.isFinal) finalText += result[0].transcript;
+        else interimText += result[0].transcript;
       }
-      state.skydiveText = text.trim();
-      const field = view.querySelector("[data-skydive-text]");
-      if (field) field.value = state.skydiveText;
-      if (event.results[event.results.length - 1].isFinal) finalText = text.trim();
+      const shown = (finalText || interimText).trim();
+      if (shown) {
+        state.skydiveText = shown;
+        const field = view.querySelector("[data-skydive-text]");
+        if (field) field.value = shown;
+      }
+      const phrase = finalText.trim();
+      if (phrase) {
+        skydiveVoicePause();
+        runSkydive(phrase);
+      }
     };
     recognition.onerror = (event) => {
-      state.skydiveListening = null;
-      toast(event.error === "not-allowed"
-        ? "Microphone permission is blocked for this site."
-        : "Voice input stopped — tap Speak and try again.", true);
+      const code = event.error;
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        state.skydiveVoiceWanted = false;
+        toast("Microphone permission is blocked for this site.", true);
+      } else if (code === "audio-capture") {
+        state.skydiveVoiceFailures += 1;
+        if (state.skydiveVoiceFailures >= 3) {
+          state.skydiveVoiceWanted = false;
+          toast("No microphone is answering — tap Speak to try again.", true);
+        }
+      } else if (code !== "no-speech" && code !== "aborted") {
+        state.skydiveVoiceFailures += 1;
+        if (state.skydiveVoiceFailures >= 5) {
+          state.skydiveVoiceWanted = false;
+          toast("Voice input keeps stopping — tap Speak to try again.", true);
+        }
+      }
+      if (state.skydiveListening === recognition) state.skydiveListening = null;
       renderDashboard();
     };
     recognition.onend = () => {
-      state.skydiveListening = null;
+      if (state.skydiveListening === recognition) state.skydiveListening = null;
       renderDashboard();
-      if (finalText) runSkydive(finalText);
+      skydiveVoiceResume();
     };
     state.skydiveListening = recognition;
     renderDashboard();
@@ -457,8 +545,8 @@
       recognition.start();
     } catch (_) {
       state.skydiveListening = null;
-      toast("Voice input could not start — try again.", true);
       renderDashboard();
+      toast("Voice input could not start — try again.", true);
     }
   }
 
@@ -542,6 +630,7 @@
       return;
     }
     if (state.skydiveBusy) return;
+    skydiveVoicePause(); // the mic stays shut while this request runs
     const device = (state.overview.devices || [])[0];
     state.skydiveText = request;
     state.skydiveBusy = true;
@@ -561,6 +650,7 @@
     } finally {
       state.skydiveBusy = false;
       renderDashboard();
+      skydiveVoiceResume(); // listening mode picks the next phrase up by itself
     }
   }
 
@@ -586,8 +676,9 @@
           <h3>Voice control</h3>
           <button class="link-btn" type="button" data-act="profile">Preset info</button>
         </div>
-        <p>Open <strong>Control desktop</strong> and tap <strong>Speak</strong>. Say what you
-           want in your own words — no commands to memorise.</p>
+        <p>Open <strong>Control desktop</strong> and tap <strong>Speak</strong> once — it keeps
+           listening, so each thing you say runs without another tap. Say what you want in your
+           own words — no commands to memorise.</p>
         <p class="voice-examples">“click 640 360” · “double click” · “type my email” ·
            “press enter” · “scroll down” · “fill my details” · “solve the captcha”</p>
       </section>
@@ -862,6 +953,7 @@
 
     if (act === "desktop") {
       stopPolling();
+      skydiveVoiceStop();
       state.screen = "desktop";
       subtitle.textContent = trigger.dataset.name;
       state.closeDesktop = window.openDesktop(view, deviceId, () => {
@@ -961,6 +1053,7 @@
 
   logoutBtn.addEventListener("click", async () => {
     stopPolling();
+    skydiveVoiceStop();
     state.closeDesktop?.();
     state.closeDesktop = null;
     try {

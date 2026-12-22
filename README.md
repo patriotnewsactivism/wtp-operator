@@ -92,7 +92,9 @@ What is wired today:
   (`wtp_operator/skydive_voice.py`, e.g. "Searching Google for best pizza in
   chicago."), shown as **Understood** and read out with the browser's speech
   synthesis; the **Voice replies** toggle silences it and the **Speak** button
-  runs a phrase as soon as you stop talking.
+  starts a listening mode — tap it once and it keeps listening, running each
+  phrase as soon as you stop talking and re-arming when the reply ends. Tap it
+  again to stop.
 
 Still to wire for full Skydive parity: freefall's own `audio/` stack (on-device
 STT — the desk card uses the browser's speech recognition instead) and
@@ -365,8 +367,10 @@ require local interaction.
 #### Voice driving, preset info and captchas
 
 Every paired desktop (Windows, Linux Mint X11 and Mac mini) accepts the same
-plain-language steps. Tap **Speak** in the phone's command box and say what you
-want; the phone runs it when you stop talking. Examples:
+plain-language steps. Tap **Speak** in the phone's command box once and keep
+talking: each phrase runs when you stop talking, the mic closes while the command
+runs, and it opens again for the next one. Tap **Speak** again to stop listening.
+Examples:
 
 - `click 640 360`, `click 50% 30%`, `click center`, `double click`, `right click 100 200`
 - `type hello there`, `press enter`, `press ctrl+s`, `scroll down 3`

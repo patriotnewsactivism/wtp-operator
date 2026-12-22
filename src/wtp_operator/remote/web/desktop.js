@@ -66,7 +66,7 @@ window.openDesktop = (view, deviceId, back) => {
         <button type="button" class="btn primary" data-voice aria-pressed="false" disabled>🎙 Speak</button>
         <button type="button" class="btn" data-fill disabled>Fill my details</button>
         <button type="button" class="btn" data-captcha disabled>Solve captcha</button>
-        <span class="voice-state" data-voice-state>Tap Speak, then talk</span>
+        <span class="voice-state" data-voice-state>Tap Speak once, then keep talking</span>
       </div>
       <p class="voice-examples">“click 640 360” · “double click” · “type my email” ·
          “press enter” · “scroll down” · “fill my details” · “solve the captcha”</p>
@@ -366,6 +366,7 @@ window.openDesktop = (view, deviceId, back) => {
           pendingApproval = null;
           running = false;
           updateControls();
+          resumeVoice(); // listening mode picks the next phrase up by itself
         }
       }
     };
@@ -505,7 +506,8 @@ window.openDesktop = (view, deviceId, back) => {
   });
   function run(text, field) {
     if (!ready || running || !text.trim()) return;
-    stopVoice();
+    pauseVoice(); // the mic stays shut while the laptop works
+    if (voiceWanted) voiceState.textContent = "Listening resumes after this command…";
     resetInput();
     const type = field === literal ? "text" : "command";
     if (!send({ type, text })) {
@@ -521,74 +523,128 @@ window.openDesktop = (view, deviceId, back) => {
   }
 
   // ---------- voice ----------
+  // One tap starts a listening mode that stays open: every finished phrase runs,
+  // and the mic re-arms once the command's result comes back. Tapping again ends it.
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let listening = null;
+  let voiceWanted = false;
+  let voiceTimer = null;
+  let voiceFailures = 0;
+
+  function paintVoice() {
+    voiceButton.classList.toggle("listening", Boolean(listening));
+    voiceButton.setAttribute("aria-pressed", listening ? "true" : "false");
+    voiceButton.textContent = voiceWanted ? "🎙 Listening…" : "🎙 Speak";
+  }
 
   function stopVoice() {
-    if (!listening) return;
-    try {
-      listening.stop();
-    } catch (_) {
-      /* already stopped */
+    voiceWanted = false;
+    pauseVoice();
+    paintVoice();
+  }
+
+  // Drop the live recognition without changing the operator's intent.
+  function pauseVoice() {
+    clearTimeout(voiceTimer);
+    voiceTimer = null;
+    const current = listening;
+    listening = null;
+    if (current) {
+      try {
+        current.abort();
+      } catch (_) {
+        /* already stopped */
+      }
     }
   }
 
-  function speak(field, onFinal) {
-    if (!Recognition) {
-      voiceState.textContent = "Voice input is not available in this browser — type it instead.";
-      return;
-    }
-    if (listening) {
-      stopVoice();
-      return;
-    }
+  // Re-open the mic as soon as the laptop is idle again.
+  function resumeVoice() {
+    if (!voiceWanted || listening || !ready || running) return;
+    clearTimeout(voiceTimer);
+    voiceTimer = setTimeout(() => {
+      voiceTimer = null;
+      listen();
+    }, 250);
+  }
+
+  function listen() {
+    if (!Recognition || listening || !ready || running) return;
     const recognition = new Recognition();
     recognition.lang = "en-US";
     recognition.interimResults = true;
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.maxAlternatives = 1;
-    let finalText = "";
-    let failed = false;
     recognition.onresult = (event) => {
-      let text = "";
+      voiceFailures = 0;
+      let finalText = "";
+      let interimText = "";
       for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        text += event.results[index][0].transcript;
+        const result = event.results[index];
+        if (result.isFinal) finalText += result[0].transcript;
+        else interimText += result[0].transcript;
       }
-      field.value = text.trim();
-      if (event.results[event.results.length - 1].isFinal) finalText = text.trim();
+      const shown = (finalText || interimText).trim();
+      if (shown) input.value = shown;
+      const phrase = finalText.trim();
+      if (phrase) {
+        pauseVoice();
+        run(phrase, input);
+      }
     };
     recognition.onerror = (event) => {
-      failed = true;
-      voiceState.textContent = event.error === "not-allowed"
-        ? "Microphone permission is blocked for this site."
-        : "Voice input stopped — tap Speak and try again.";
+      const code = event.error;
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        voiceWanted = false;
+        voiceState.textContent = "Microphone permission is blocked for this site.";
+      } else if (code === "audio-capture") {
+        voiceFailures += 1;
+        if (voiceFailures >= 3) {
+          voiceWanted = false;
+          voiceState.textContent = "No microphone is answering — tap Speak to try again.";
+        }
+      } else if (code !== "no-speech" && code !== "aborted") {
+        voiceFailures += 1;
+        if (voiceFailures >= 5) {
+          voiceWanted = false;
+          voiceState.textContent = "Voice input keeps stopping — tap Speak to try again.";
+        }
+      }
+      if (listening === recognition) listening = null;
+      paintVoice();
     };
     recognition.onend = () => {
-      listening = null;
-      voiceButton.classList.remove("listening");
-      voiceButton.setAttribute("aria-pressed", "false");
-      if (!failed) voiceState.textContent = "Tap Speak, then talk";
-      const text = finalText.trim();
-      if (text) {
-        field.value = text;
-        onFinal?.(text);
-      }
+      if (listening === recognition) listening = null;
+      paintVoice();
+      if (!voiceWanted) voiceState.textContent = "Tap Speak once, then keep talking";
+      resumeVoice();
     };
     listening = recognition;
-    voiceButton.classList.add("listening");
-    voiceButton.setAttribute("aria-pressed", "true");
-    voiceState.textContent = "Listening…";
+    paintVoice();
+    voiceState.textContent = "Listening — say a command. Tap to stop.";
     try {
       recognition.start();
     } catch (_) {
       listening = null;
-      voiceButton.classList.remove("listening");
-      voiceButton.setAttribute("aria-pressed", "false");
+      paintVoice();
       voiceState.textContent = "Voice input could not start — try again.";
     }
   }
 
-  voiceButton.addEventListener("click", () => speak(input, () => run(input.value, input)));
+  voiceButton.addEventListener("click", () => {
+    if (voiceWanted) {
+      stopVoice();
+      voiceState.textContent = "Tap Speak once, then keep talking";
+      return;
+    }
+    if (!Recognition) {
+      voiceState.textContent = "Voice input is not available in this browser — type it instead.";
+      return;
+    }
+    voiceWanted = true;
+    voiceFailures = 0;
+    listen();
+  });
   fillButton.addEventListener("click", () => run("fill my details"));
   captchaButton.addEventListener("click", () => run("solve the captcha"));
 

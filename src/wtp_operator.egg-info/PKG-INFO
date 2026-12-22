@@ -25,6 +25,19 @@ Requires-Dist: websockets>=12.0
 Requires-Dist: python-dotenv>=1.0.1
 Requires-Dist: fastapi>=0.110.0
 Requires-Dist: uvicorn[standard]>=0.29.0
+Requires-Dist: asyncpg>=0.30.0
+Requires-Dist: aiosqlite>=0.20.0
+Requires-Dist: pillow>=10.4; sys_platform == "win32"
+Requires-Dist: psutil>=6.1; sys_platform == "win32"
+Requires-Dist: sounddevice>=0.5.5; sys_platform == "win32"
+Requires-Dist: playwright>=1.43.0; sys_platform == "win32"
+Provides-Extra: desktop
+Requires-Dist: pillow>=10.4; sys_platform == "linux" and extra == "desktop"
+Requires-Dist: python-xlib>=0.33; sys_platform == "linux" and extra == "desktop"
+Requires-Dist: pyobjc-framework-Quartz>=10; sys_platform == "darwin" and extra == "desktop"
+Requires-Dist: pyobjc-framework-Cocoa>=10; sys_platform == "darwin" and extra == "desktop"
+Requires-Dist: pyobjc-framework-ScreenCaptureKit>=10; sys_platform == "darwin" and extra == "desktop"
+Requires-Dist: pytesseract>=0.3.10; extra == "desktop"
 Provides-Extra: dev
 Requires-Dist: pytest>=8.2.0; extra == "dev"
 Requires-Dist: pytest-asyncio>=0.23.0; extra == "dev"
@@ -35,7 +48,7 @@ Requires-Dist: playwright>=1.43.0; extra == "dev"
 Requires-Dist: pywinauto>=0.6.8; extra == "dev"
 Requires-Dist: pytest-mock>=3.14.0; extra == "dev"
 Provides-Extra: voice
-Requires-Dist: whisper-cpp-python>=1.0.0; extra == "voice"
+Requires-Dist: whisper-cpp-python>=0.2.0; extra == "voice"
 Requires-Dist: sounddevice>=0.4.6; extra == "voice"
 Requires-Dist: numpy>=1.26.0; extra == "voice"
 Provides-Extra: skydive
@@ -352,6 +365,104 @@ pip uninstall wtp-operator
 
 ## Remote Desk (control your computers from your phone)
 
+### Windows desktop control
+
+Run `python -m wtp_operator.gui --desktop` on Windows for typed commands and
+push-to-talk. Review the transcript in the command box and press Enter. Select
+**Type into previous app** to send the text as dictation. The Windows recognizer
+needs the English (United States) speech language. Install Playwright Chromium
+with `python -m playwright install chromium` to enable verified web navigation.
+
+On a private Remote Desk, pair a Windows agent and select **Control desktop**.
+Tap or drag on the Windows display, switch displays from the menu, or focus the
+display to use a physical keyboard. On a phone, use the keyboard microphone in
+the command box. Choose **Type into Windows** to dictate into the focused app.
+
+Try `open Notepad`, `switch to Notepad then maximize it`,
+`navigate to https://example.com`, or `OBS status`. Use **Stop** to cancel an
+active command and take over with the live controls. OBS preview actions use the
+agent's local OBS configuration (`WTP_CONFIG_PATH` or `WTP_OBS_PASSWORD`). The
+computer must be awake and signed in. Elevated prompts and Windows sign-in
+require local interaction.
+
+#### Voice driving, preset info and captchas
+
+Every paired desktop (Windows, Linux Mint X11 and Mac mini) accepts the same
+plain-language steps. Tap **Speak** in the phone's command box and say what you
+want; the phone runs it when you stop talking. Examples:
+
+- `click 640 360`, `click 50% 30%`, `click center`, `double click`, `right click 100 200`
+- `type hello there`, `press enter`, `press ctrl+s`, `scroll down 3`
+- `fill my email` or `fill my details`
+- `solve the captcha`
+- Chain steps with `then`: `click 640 360 then type my email then press enter`
+
+Coordinates are pixels on the primary display, or percentages of it. Preset info
+is saved once under **Preset info** on the desk and delivered only to paired
+computers when a fill command runs. `fill my details` types the saved values in
+form order separated by Tab, so focus the first field first. Captcha solving uses
+local OCR (Pillow, `pytesseract` and the Tesseract binary) for simple text
+captchas; when OCR is unavailable or unsure, the desk asks you to say the
+characters instead. Voice input uses the phone browser's speech recognition; type
+the same words when the browser has no microphone support. Unrecognised requests
+fall back to the existing command runner for that computer.
+
+#### Studio audio
+
+While a live session is open the agent sends the computer's own sound to the
+phone, so you hear the program mix (or the call on screen) instead of only
+seeing it. The sound button in the top bar switches the phone speaker on or off,
+and the level meter beside it keeps moving even when the phone is muted. Both
+stay pinned to the top of the live screen in portrait, so no feature on this
+screen needs the phone turned sideways.
+
+Audio is captured from the default speakers through a WASAPI loopback input and
+streamed as 16 kHz mono while the session lasts; nothing is written to disk.
+This needs Windows 10 2004 or newer and `sounddevice` 0.5.5+, which the Windows
+agent installs with the package. An agent installed before this feature needs
+`python -m pip install -e .` once. If Windows exposes no loopback input, the
+live screen says so and the rest of the session keeps working.
+
+### Private deployment
+
+For an always-on desk, set `WTP_REMOTE_SETUP_LOGIN` to the owner's Tailscale login.
+On a host with Tailscale HTTPS available, start the persistent hub and proxy:
+
+```sh
+docker compose -p wtp-remote-desk -f docker-compose.remote.yml up -d --build
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:18743
+```
+
+Open the private HTTPS address to claim the desk and pair the interactive
+Windows agent. The production Compose file binds the hub to localhost and
+stores pairing and activity in a dedicated volume. Use one hub process for
+live sessions. Screen frames, studio audio and literal input remain transient.
+
+Behind a proxy that terminates TLS and rewrites `Host` (a load balancer, the Base44 preview),
+set `WTP_REMOTE_PUBLIC_ORIGIN` to the exact address you open the desk at and
+`WTP_REMOTE_TRUST_PROXY=1` so the live desktop socket is accepted, and keep
+`WTP_REMOTE_DESKTOP=1` so the live relay is mounted. Direct and `tailscale serve` addresses
+need none of them.
+
+### Computer-use comparison
+
+Run the browser fixture with
+`python -m wtp_operator.benchmarks.computer_use --iterations 3`.
+The benchmark checks the resulting field value, submitted form, and dialog.
+Each run reports verified completion, elapsed time, actions, approvals, and
+token use. In WTP, for example, use
+`fill "Headline:" with "Studio rehearsal" then click "Save" and verify "Saved"`.
+
+With `ANTHROPIC_API_KEY` set, add `--claude-model <model-id>` to run the same
+cases through Claude Computer Use. Each case starts in a fresh browser context.
+Claude receives screenshots of the synthetic fixture. The fixture comparison
+requires WTP to complete every run Claude completes and either verify an
+additional run or have a median duration more than 10% lower on shared
+successes. Windows app and studio workflows need their own state checks before
+making a broader performance claim.
+
+### Standard agent and launch actions
+
 `wtp-remote` is a small web desk you open on your phone. Each computer runs
 `wtp-remote-agent`, which polls the desk and carries out the action you tapped — through the
 same validated runner (`desktop_actions.run_action`) the local CLI already uses.
@@ -370,14 +481,29 @@ wtp-remote-agent --hub https://desk.example.com --code ABCD-2345 --name "Studio 
 On Windows the same thing is one command from the repo, which sets up the venv and the agent
 for you: `.\scripts\pair_remote_agent.ps1 -Hub https://desk.example.com -Code ABCD-2345`
 
+To keep it running in the background, install it once as a logon task:
+
+```powershell
+.\scripts\install_remote_agent.ps1 -Hub https://desk.example.com -Code ABCD-2345
+```
+
+That bundles the agent into `%LOCALAPPDATA%\WTP_RemoteAgent`, installs it into its own virtual
+environment, and registers the "WTP Remote Agent" scheduled task: it starts at every logon, runs
+without a console window, and appends to `agent.log` in that folder. `-Status` shows the task,
+the pairing and the last log lines; `-Uninstall [-Purge]` removes it. It runs in your desktop
+session rather than as a Windows service because the actions use Windows UI Automation, which a
+service in session 0 cannot reach.
+
 The computer type you pick while pairing decides what it accepts (the same table as the
 Atlas handoff below): servers only report `system.status`; the Windows PC can open the draft
 list, a single draft by post ID, and DaVinci Resolve; the Mac mini can also open Final Cut
 Pro. The agent saves its pairing to `~/.wtp-remote/agent.json`; `--once` runs a single poll.
 
-**Safety:** the desk can only ever request actions from that fixed catalog, every computer
-holds its own revocable token (stored hashed), the phone unlocks with a PIN stored
-PBKDF2-hashed, and each request shows up in the desk's activity log.
+**Safety:** outside an opted-in live desktop session the desk can only request actions
+from that fixed catalog; live input is limited to the validated pointer, key, text,
+preset-fill and captcha steps. Every computer holds its own revocable token (stored
+hashed), the phone unlocks with a PIN stored PBKDF2-hashed, and each catalog request
+shows up in the desk's activity log.
 
 **Before you expose it to the internet:** put it behind HTTPS (reverse proxy or Tailscale),
 claim it right after the first start, and use a long PIN.
@@ -466,3 +592,32 @@ MIT License — See LICENSE file for details.
 ---
 
 **WTP News — Holding Power Accountable**
+
+### Pair Linux Mint or a Mac for desktop control
+
+This path uses the existing authenticated HTTPS desk and outbound agent connection.
+It does not open a remote-desktop port on the computer. Use an owner-controlled
+persistent hub with desktop support enabled (`WTP_REMOTE_DESKTOP=1`). Never paste
+the desk PIN, integration token, or one-time pairing code into chat.
+
+1. On the private WTP Operator desk, choose **Pair a computer**. Pick **Linux
+   Mint (X11)** or **Mac mini**, give it a distinct name, and create a one-time code.
+2. In a virtual environment in the intended, signed-in desktop session, install
+   the reviewed WTP Operator build with `python -m pip install '.[desktop]'`.
+3. From that desktop, run
+   `wtp-remote-agent --hub https://YOUR-PRIVATE-DESK --prompt-code --enable-desktop`.
+   Enter the code only on that computer. Linux requires a local unlocked
+   Cinnamon X11 session; it does not use a separate RDP or Wayland session. On Mac,
+   grant the launching app **Screen Recording** and **Accessibility** in macOS
+   System Settings, then restart the agent if prompted. Do not bypass the prompts.
+   Subsequent launches reuse the saved pairing without the code.
+4. Select the paired device in Atlas Desk or Copilot via the same Newsroom hub.
+   Test a picture, pointer, keystroke, then **Release control**, in a blank local
+   document. Verify a separate session cannot take control at the same time.
+
+Linux/macOS support manual screen, mouse, and keyboard. Voice/text requests use
+the same natural-language operator as Windows for click, type, key, scroll,
+preset-info fill and captcha steps, and fall back to the fixed catalog (status,
+WordPress drafts, approved app launches) for anything else. They do not send
+desktop audio. Locked/unsupported desktop sessions remain local.
+Close the agent or revoke the paired device from the desk to remove access.

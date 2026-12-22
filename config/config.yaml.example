@@ -24,7 +24,7 @@ scene_mapping:
   "Outro Credits": "OUTRO_CREDITS"
   "Cold Open": "COLD_OPEN_COUNTDOWN"
   "Happy FTC Day": "HAPPY_FTC_DAY_1080"
-  "Blue Wall Trash": "BLUE_WALL_TRASH"
+  "Blue Wall Crash": "BLUE_WALL_CRASH"
   "Double Remix": "DOUBLE_REMIX"
   "Live Review Desk AD": "LIVE_REVIEW_DESK_AD"
   "Music Break 1": "MUSIC_BREAK_1"
@@ -37,32 +37,28 @@ scene_mapping:
 
 # Planner Configuration
 planner:
-  # "mock" for deterministic testing, "openai-compatible" for real model
-  provider: "mock"
-  # OpenAI-compatible endpoint (Hermes/Contabo or local llama.cpp)
-  # endpoint: "http://localhost:8080/v1"  # Local llama.cpp
-  # endpoint: "https://your-hermes.example.com/v1"  # Hermes gateway
-  # model: "ggml-org/Qwen3.5-4B-GGUF"  # For llama.cpp
+  # provider: "Nvidia"
+  # endpoint: "https://integrate.api.nvidia.com/v1/systemone" 
+  # model: "nvidia/nemotron-3.5-decision-8b"   
   # model: "Qwen3.5-4B"  # For Hermes
-  # api_key: ""  # Set via WTP_PLANNER_API_KEY
+  # api_key: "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"                                                                 # Set via WTP_PLANNER_API_KEY
   # context_window: 8192
   # temperature: 0.1
   # max_tokens: 512
-  # Vision support (only if screenshot fallback enabled)
   # vision_enabled: false
   # vision_model: ""
 
 # Voice Configuration (opt-in, disabled by default)
 voice:
-  enabled: false
+  enabled: true
   # Push-to-talk hotkey (Windows virtual key code or "ctrl+shift+space")
-  push_to_talk: "ctrl+shift+space"
+  push_to_talk: "ctrl+shift"
   # Whisper.cpp model (base.en for CPU)
   # whisper_model: "base.en"
   # whisper_model_path: ""  # Auto-download if empty
   # Wake phrases (opt-in, only after core is stable)
-  wake_phrases:
-    enabled: false
+  wake_phrases: Hey Atlas
+    enabled: true
     hank: "hey hank"
     marcus: "hey marcus"
   # Windows TTS for confirmations

@@ -1,4 +1,4 @@
-<#PSScriptInfo>
+<#PSScriptInfo
 .VERSION 0.1.0
 .GUID 12345678-1234-1234-1234-123456789012
 .AUTHOR Matthew Reardon
@@ -6,9 +6,9 @@
 .TAGS WTP, Operator, Studio, Automation
 .LICENSE MIT
 .PROJECTURI https://github.com/wtpnews/wtp-operator
-</#PSScriptInfo>
+#>
 
-<#PSScriptInfo>
+<#
 .SYNOPSIS
     WTP Operator Windows Launcher - Installs and runs WTP Operator on Windows.
 
@@ -25,7 +25,7 @@
 .NOTES
     Run from PowerShell as current user (not Administrator).
     Default install location: %USERPROFILE%\WTP_Operator
-</#PSScriptInfo>
+#>
 
 param(
     [Parameter(Mandatory=$false)]
@@ -106,7 +106,7 @@ function Setup-Venv {
     }
 
     Write-Header "Creating virtual environment"
-    & $PythonExe -m venv $VenvDir
+    & $PythonExe -m venv $VenvDir | Out-Host
     if ($LASTEXITCODE -ne 0) {
         Write-ErrorMsg "Failed to create virtual environment"
         exit 1
@@ -119,14 +119,14 @@ function Install-Package {
     param([string]$Python, [string]$Source, [switch]$Editable)
 
     Write-Header "Installing WTP Operator"
-    $args = @("-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel")
-    & $Python @args
+    $upgradeArgs = @("-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel")
+    & $Python @upgradeArgs
     if ($LASTEXITCODE -ne 0) { Write-ErrorMsg "Failed to upgrade pip"; exit 1 }
 
     $pipArgs = @("-m", "pip", "install")
     if ($Editable) { $pipArgs += "-e" }
+    if ($DevInstall) { $Source += "[dev]" }
     $pipArgs += $Source
-    if ($DevInstall) { $pipArgs += "[dev]" }
 
     & $Python @pipArgs
     if ($LASTEXITCODE -ne 0) {
@@ -149,12 +149,11 @@ function Install-Playwright {
 }
 
 function Create-Config {
-    param([string]$ConfigDir)
+    param([string]$ConfigDir, [string]$ExampleConfig)
 
     $configFile = "$ConfigDir\config.yaml"
     if (-not (Test-Path $configFile)) {
         Write-Header "Creating default configuration"
-        $exampleConfig = "$ConfigDir\config.yaml.example"
         if (Test-Path $exampleConfig) {
             Copy-Item $exampleConfig $configFile -Force
             Write-Success "Created config.yaml from example"
@@ -166,10 +165,10 @@ function Create-Config {
 }
 
 function Run-CLI {
-    param([string]$Python, [string[]]$Args)
+    param([string]$Python, [string[]]$CliArgs)
 
     Write-Header "Running WTP Operator CLI"
-    & $Python -m wtp_operator.cli @Args
+    & $Python -m wtp_operator.cli @CliArgs
 }
 
 function Run-GUI {
@@ -210,13 +209,13 @@ function Show-Menu {
         $choice = Read-Host "Select option"
 
         switch ($choice) {
-            "1" { Run-CLI -Python $Python -Args @("run", "--interactive") }
+            "1" { Run-CLI -Python $Python -CliArgs @("run", "--interactive") }
             "2" { Run-GUI -Python $Python }
             "3" { Run-Demo -Python $Python }
             "4" { Run-Benchmark -Python $Python }
             "5" { & $Python -m wtp_operator.cli config-show }
             "6" { & $Python -m wtp_operator.cli discover-scenes }
-            "7" { break }
+            "7" { return }
             default { Write-Warning "Invalid option" }
         }
     }
@@ -266,11 +265,11 @@ $ConfigDir = "$InstallDir\config"
 if (-not (Test-Path $ConfigDir)) {
     New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
 }
-Create-Config -ConfigDir $ConfigDir
+Create-Config -ConfigDir $ConfigDir -ExampleConfig (Join-Path $PackageSource "config\config.yaml.example")
 
 # Run requested mode
 switch ($RunMode) {
-    "cli" { Run-CLI -Python $VenvPython -Args @("run", "--interactive") }
+    "cli" { Run-CLI -Python $VenvPython -CliArgs @("run", "--interactive") }
     "gui" { Run-GUI -Python $VenvPython }
     "demo" { Run-Demo -Python $VenvPython }
     "benchmark" { Run-Benchmark -Python $VenvPython }

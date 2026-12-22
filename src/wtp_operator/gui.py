@@ -15,6 +15,8 @@ from tkinter import ttk, scrolledtext, messagebox
 from datetime import datetime
 from typing import Any
 import queue
+import subprocess
+from pathlib import Path
 
 from loguru import logger
 
@@ -23,6 +25,27 @@ from wtp_operator.core.operator import WTPOperator
 from wtp_operator.core.models import ActionStatus
 from wtp_operator.avatar import OperatorAvatar
 from wtp_operator.windows_voice import listen_once, speak_feedback
+
+
+def open_obs_studio() -> str:
+    """Open the installed OBS app without sending any OBS control commands."""
+    if sys.platform != "win32":
+        raise RuntimeError("This OBS shortcut is available on Windows.")
+    import psutil
+
+    for process in psutil.process_iter(["name"]):
+        if (process.info["name"] or "").casefold() == "obs64.exe":
+            return "OBS Studio is already running."
+
+    roots = (os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles"))
+    for root in roots:
+        if not root:
+            continue
+        exe = Path(root) / "obs-studio" / "bin" / "64bit" / "obs64.exe"
+        if exe.is_file():
+            subprocess.Popen([str(exe)], cwd=str(exe.parent))
+            return "Opening OBS Studio. No stream or recording was started."
+    raise FileNotFoundError("OBS Studio was not found in Program Files.")
 
 
 class AsyncTkinter:
@@ -361,6 +384,21 @@ class WTPGUI:
 
     def _submit_command(self, command: str, *, literal: bool = False):
         if not self.operator_ready or self.is_processing or self.closing:
+            return
+        if not literal and " ".join(command.casefold().split()) in {
+            "open obs", "open obs studio", "launch obs", "launch obs studio"
+        }:
+            self._log(f"> {command}", "accent")
+            self._update_target("This PC")
+            self._update_action("Open OBS Studio")
+            try:
+                result = open_obs_studio()
+            except (OSError, RuntimeError) as exc:
+                self._update_result(str(exc))
+                self._log(str(exc), "error")
+            else:
+                self._update_result(result)
+                self._log(result, "success")
             return
         self.is_processing = True
         self.send_btn.config(state=tk.DISABLED)

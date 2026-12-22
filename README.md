@@ -21,8 +21,8 @@ A standalone Windows application for studio automation with OBS WebSocket v5 int
 WTP Operator embeds [freefall](https://github.com/walidboulanouar/freefall)
 (MIT, vendored under `src/freefall`), the open-source engine behind OpenAI
 Skydive, so it can behave like Skydive: a spoken or typed request is answered
-by an instant no-model command or handed to the planner, and the actions run
-one line at a time as they are produced.
+by an instant no-model command, a router template, or handed to the planner,
+and the actions run one line at a time as they are produced.
 
 ```bash
 # Instant commands run with no model and no network (dry-run by default)
@@ -30,9 +30,15 @@ wtp-operator skydive "scroll down"
 wtp-operator skydive "type hello world"
 wtp-operator skydive --interactive
 
-# Anything the instant matcher does not recognise goes to the planner. With
-# --provider a model writes the freefall command lines; without one the request
-# is only reported as needing a model.
+# Router templates read one phrase that carries a slot — a search, a site, an
+# address, a page edge — with no model either.
+wtp-operator skydive "google best pizza in chicago"
+wtp-operator skydive "scroll to the top"
+wtp-operator skydive "go to news.ycombinator.com"
+
+# What neither tier recognises goes to the planner. With --provider a model
+# writes the freefall command lines; without one the request is only reported
+# as needing a model.
 wtp-operator skydive "summarize my inbox"                    # -> needs model
 wtp-operator skydive --provider fake:demo "summarize my inbox"   # planned offline
 wtp-operator skydive --provider openai-compatible:qwen3.5-4b "summarize my inbox"
@@ -47,6 +53,12 @@ What is wired today:
 - **Instant commands** (`wtp_operator/skydive.py`) — `scroll`, `type`, `open`,
   `press`, `zoom`, `click`, and the `again` / `a little more` repeat window,
   matched in about a millisecond with no model (`SkydiveEngine`).
+- **Router tier** (`wtp_operator/router.py`) — the middle between the grammar
+  and the planner: a table of phrase templates that fills slots, so "google
+  best pizza in chicago", "search youtube for lo-fi", "go to
+  news.ycombinator.com", "scroll to the top" or "close this tab" compile to
+  validated command lines with no model. A multi-part or ambiguous phrase is
+  never force-matched; it falls through to the planner.
 - **Streaming execution** — multi-line plans run one command per line as they
   arrive; an interrupt (Esc twice, or touching mouse/keyboard) stops the run
   between commands, never mid-action (`StreamRunner`).
@@ -67,11 +79,12 @@ What is wired today:
 - **Skydive session** (`SkydiveSession`) — ties capture + instant commands +
   streaming + executor + planner into one loop for the `needs_model` path.
 - **Phone desk card** — the remote desk's dashboard has a **Skydive** card:
-  type a request and `POST /api/skydive` runs it through the same engine and
-  shows the command lines. It is a dry run — the desk has no act backend, so
-  nothing is sent to a computer. Set `WTP_SKYDIVE_PROVIDER` (e.g. `fake:demo`
-  offline, or `openai:<model>` with `OPENAI_API_KEY`) to plan non-instant
-  requests there too; without it they come back as needing a model.
+  type a request and `POST /api/skydive` runs it through the same engine
+  (grammar, then router, then planner) and shows the command lines. It is a
+  dry run — the desk has no act backend, so nothing is sent to a computer. Set
+  `WTP_SKYDIVE_PROVIDER` (e.g. `fake:demo` offline, or `openai:<model>` with
+  `OPENAI_API_KEY`) to plan what neither tier recognises there too; without it
+  those come back as needing a model.
 
 Still to wire for full Skydive parity: microphone input (freefall's `audio/`
 stack needs an STT build) and on-screen annotations (`freefall.draw`).

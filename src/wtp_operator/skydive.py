@@ -9,14 +9,19 @@ line at a time as they are produced.
 
     request text
       -> freefall.instant.match()    fast path: no model, no network, ~1 ms
+      -> wtp_operator.router         template + slot: one gesture, no model
       -> freefall.instant.plan()     -> one command per line
       -> freefall.commands parser    -> validated Command objects
       -> executor                    -> dry-run here; freefall act/ on Windows
 
-Anything ``instant.match()`` does not recognise is returned as ``needs_model``
-so the caller routes it to the planner (WTP Operator's planner or freefall's
-decide layer) instead of guessing. Multi-part or ambiguous phrasing is never
-force-matched to an instant command; it goes to the model.
+Anything the grammar does not recognise gets one more model-free try at the
+router tier (:mod:`wtp_operator.router`), which reads a phrase that carries a
+slot — a search query, a site, an address, a page edge, a shortcut — as a
+template and compiles it to the same command lines. What neither tier
+recognises is returned as ``needs_model`` so the caller routes it to the
+planner (WTP Operator's planner or freefall's decide layer) instead of
+guessing. Multi-part or ambiguous phrasing is never force-matched; it goes to
+the model.
 
 The command core (``freefall.commands``, ``freefall.instant`` and their
 dependencies) is pure Python with no third-party imports, so parsing and the
@@ -32,6 +37,8 @@ from typing import Any, Callable, Protocol, runtime_checkable
 
 from freefall import commands as fc
 from freefall import instant as fi
+
+from wtp_operator.router import Router
 
 # A frame size to plan against when the caller has not captured a screen yet.
 # Real callers set this from the live frame; the default keeps headless tests
@@ -51,10 +58,13 @@ class SkydiveResult:
 
     - ``instant``     an instant command matched; ``lines``/``commands`` hold it
                       and (when ``execute`` ran) ``executed`` lists what ran.
-    - ``planned``     no instant match, so a planner wrote the command lines;
-                      ``lines``/``executed`` hold them.
-    - ``needs_model`` no instant match; the caller should send ``text`` to the
-                      planner. ``text`` is returned unchanged.
+    - ``routed``      no grammar match, but a router template read the phrase
+                      as one gesture; ``template`` names it and ``lines`` hold
+                      the compiled commands.
+    - ``planned``     neither the grammar nor the router matched, so a planner
+                      wrote the command lines; ``lines``/``executed`` hold them.
+    - ``needs_model`` no grammar or router match; the caller should send
+                      ``text`` to the planner. ``text`` is returned unchanged.
     - ``error``       a matched instant command could not run here (for
                       example a click with no pointer, or a rejected line);
                       ``error`` explains why.
@@ -65,11 +75,12 @@ class SkydiveResult:
     lines: list[str] = field(default_factory=list)
     commands: list[Any] = field(default_factory=list)
     executed: list[str] = field(default_factory=list)
+    template: str = ""  # routed: which router template read the phrase
     error: str = ""
 
     @property
     def ok(self) -> bool:
-        return self.mode in ("instant", "planned", "needs_model")
+        return self.mode in ("instant", "routed", "planned", "needs_model")
 
 
 @runtime_checkable
@@ -128,16 +139,18 @@ class SkydiveEngine:
         self.app = app
         self.executor: Executor = executor if executor is not None else DryRunExecutor()
         self.pointer = pointer
+        self.router = Router()
         # (time, dx, dy) of the last scroll that ran, for "again"/"a little more".
         self._last_scroll: tuple[float, int, int] | None = None
 
     # -- public API ---------------------------------------------------------
 
     def process(self, text: str, *, execute: bool = True) -> SkydiveResult:
-        """Run one request through the instant fast path.
+        """Run one request through the grammar, then the router.
 
-        Returns a :class:`SkydiveResult`. When ``mode`` is ``needs_model`` the
-        caller should hand ``text`` to the planner instead.
+        Returns a :class:`SkydiveResult`. When ``mode`` is ``needs_model``
+        neither tier read the phrase, and the caller should hand ``text`` to
+        the planner instead.
         """
         if not isinstance(text, str) or not text.strip():
             return SkydiveResult(mode="error", text=text, error="empty request")
@@ -153,20 +166,30 @@ class SkydiveEngine:
         except fi.InstantError as exc:
             return SkydiveResult(mode="error", text=text, error=str(exc))
 
+        template = ""
         if intent is None:
-            return SkydiveResult(mode="needs_model", text=text)
+            routed = self.router.route(text, platform=self.platform, app=self.app)
+            if routed is None:
+                return SkydiveResult(mode="needs_model", text=text)
+            intent = routed.intent
+            template = routed.template
 
         try:
             lines = fi.plan(intent, self.width, self.height, self.pointer)
         except fi.InstantError as exc:
-            return SkydiveResult(mode="error", text=text, error=str(exc))
+            return SkydiveResult(mode="error", text=text, template=template, error=str(exc))
 
         parsed = self._parse_lines(lines)
         commands = [p for p in parsed if isinstance(p, fc.Command)]
         rejected = [p for p in parsed if isinstance(p, fc.Rejected)]
         if rejected:
             return SkydiveResult(
-                mode="error", text=text, lines=lines, commands=commands, error=rejected[0].reason
+                mode="error",
+                text=text,
+                lines=lines,
+                commands=commands,
+                template=template,
+                error=rejected[0].reason,
             )
 
         executed: list[str] = []
@@ -177,7 +200,12 @@ class SkydiveEngine:
             self._remember_scroll(commands)
 
         return SkydiveResult(
-            mode="instant", text=text, lines=lines, commands=commands, executed=executed
+            mode="routed" if template else "instant",
+            text=text,
+            lines=lines,
+            commands=commands,
+            executed=executed,
+            template=template,
         )
 
     def set_frame(self, width: int, height: int) -> None:

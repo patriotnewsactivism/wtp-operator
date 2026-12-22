@@ -306,12 +306,13 @@
   function skydiveResultMarkup() {
     const result = state.skydiveResult;
     if (!result) {
-      return `<p class="voice-examples">Nothing run yet. Instant commands answer without a model.</p>`;
+      return `<p class="voice-examples">Nothing run yet. Instant commands and known templates answer without a model.</p>`;
     }
     if (result.error) return `<p class="error">${esc(result.error)}</p>`;
     const lines = (result.executed && result.executed.length ? result.executed : result.lines) || [];
     const badge = {
       instant: "Instant command",
+      routed: result.template ? `Matched template · ${result.template}` : "Matched a template",
       planned: "Planned by model",
       needs_model: "Needs a model",
     }[result.mode] || result.mode;
@@ -331,15 +332,15 @@
 
   function skydiveCard() {
     const device = (state.overview.devices || [])[0];
-    const examples = ["scroll down", "press enter", "type hello", "double click"];
+    const examples = ["scroll down", "google best pizza in chicago", "press enter", "type hello"];
     return `
       <section class="card voice-hint skydive">
         <div class="voice-hint-head">
           <h3>Skydive</h3>
           <span class="badge">freefall${device ? ` · ${esc(device.name)}` : ""}</span>
         </div>
-        <p>Type what should happen. Instant commands run through the freefall engine with no
-           model; anything else goes to the planner.</p>
+        <p>Type what should happen. Instant commands and known templates run through the
+           freefall engine with no model; anything else goes to the planner.</p>
         <form id="skydive-form">
           <div class="field">
             <label for="skydive-text">What should happen?</label>

@@ -7,6 +7,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# OpenSSH client lets the hub reach the shared computers.json fleet when a
+# read-only key and registry are mounted. Vercel serverless stays unchanged.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
 # Dependencies are baked into the image; the source itself is bind-mounted at
 # run time so edits appear without a rebuild.
 COPY pyproject.toml README.md ./

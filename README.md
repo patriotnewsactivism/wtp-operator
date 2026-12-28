@@ -515,8 +515,20 @@ claim it right after the first start, and use a long PIN.
 | --- | --- |
 | `windows` | `system.status`, `news.drafts.open`, `news.draft.open`, `editor.resolve.open` |
 | `mac-mini` | `system.status`, `news.drafts.open`, `news.draft.open`, `editor.resolve.open`, `editor.final_cut.open` |
-| `hermes-contabo` | `system.status` over the existing SSH alias |
+| `hermes-contabo` | `system.status` over the existing SSH alias, then the shared fleet registry if that alias is missing |
 | `vast-production` | `system.status` verifies assigned instance `61836213` and its RTX 4090 |
+
+### Shared SSH fleet
+
+`wtp-operator fleet` reads the same `computers.json` registry as computer-use / wtpn-cua (`CUA_DATA`, or `CUA_COMPUTERS_FILE`). Hosts may be `mac`, `windows`, `linux`, or `android` / Termux (default port 8022). Authentication is key-based (`BatchMode=yes`); Unix clients reuse a connection with `ControlMaster=auto` and `ControlPersist=15m`.
+
+```bash
+wtp-operator fleet list
+wtp-operator fleet test "Studio Mac"
+wtp-operator fleet run "Mint Box" --approve -- uname -a
+```
+
+`fleet run` asks `approval.py` for confirmation and writes `core/audit.py`. Pass `--approve` for a non-interactive confirmation. The existing `hermes-contabo` and `vast-production` SSH aliases stay the first path for those Atlas targets.
 
 Example request: `{"target":"windows","action":"news.draft.open","draft_id":42}`. The draft ID comes from WordPress. `launch_requested` means the operating system accepted the launch, which can still lead to a login screen. The runner exposes no purchase, publish, or render command. The live Atlas Desk tab still needs an authenticated integration that routes these actions to each device.
 

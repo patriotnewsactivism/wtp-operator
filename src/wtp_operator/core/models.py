@@ -35,6 +35,10 @@ class ActionKind(str, Enum):
     UIA_TYPE = "uia.type"
     UIA_GET_TEXT = "uia.get_text"
     UIA_SCREENSHOT = "uia.screenshot"
+    # Shared SSH fleet (computers.json)
+    FLEET_LIST = "fleet.list"
+    FLEET_TEST = "fleet.test"
+    FLEET_RUN = "fleet.run"
 
 
 class ActionStatus(str, Enum):

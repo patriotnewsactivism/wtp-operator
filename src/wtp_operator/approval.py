@@ -29,6 +29,7 @@ class ActionCategory(Enum):
     FILE_OPERATION = "file_operation"   # copy, move, delete files
     EXTERNAL_SEND = "external_send"     # email, webhook, publish, post
     IRREVERSIBLE = "irreversible"       # delete, format, spend money
+    FLEET_COMMAND = "fleet_command"     # SSH command on a registered computer
 
 
 # Mapping of action kinds to approval requirements
@@ -57,6 +58,11 @@ APPROVAL_RULES = {
     ActionKind.UIA_TYPE: (ApprovalLevel.CONFIRM, ActionCategory.UIA_INTERACTION),
     ActionKind.UIA_GET_TEXT: (ApprovalLevel.NOTIFY, ActionCategory.UIA_INTERACTION),
     ActionKind.UIA_SCREENSHOT: (ApprovalLevel.NOTIFY, ActionCategory.UIA_INTERACTION),
+
+    # Fleet SSH: listing and connectivity checks are read-only; a command needs confirmation.
+    ActionKind.FLEET_LIST: (ApprovalLevel.NONE, ActionCategory.READ_ONLY),
+    ActionKind.FLEET_TEST: (ApprovalLevel.NONE, ActionCategory.READ_ONLY),
+    ActionKind.FLEET_RUN: (ApprovalLevel.CONFIRM, ActionCategory.FLEET_COMMAND),
 }
 
 

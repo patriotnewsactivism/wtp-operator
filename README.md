@@ -94,6 +94,10 @@ What is wired today:
   permitted key those phrases come back as needing a model — the offline demo
   model is never chosen for a desk on its own.
 
+  The CLI is stricter: `wtp-operator skydive` plans a `needs_model` phrase only
+  when `--provider` or `WTP_SKYDIVE_PROVIDER` is set. A key in the environment
+  alone does not start a planner on the CLI.
+
   The stream is server-sent events — `heard`, `tier`, `lines`, `done` — so the
   card fills in as soon as the grammar or router resolves instead of waiting for
   a planner. Every result carries one spoken sentence
@@ -175,10 +179,14 @@ app:
   demo_mode: true            # Use mock adapters
 ```
 
-**Secrets**: Never put passwords in config. Use environment variables:
+**Secrets**: Never put passwords in config. Copy `.env.example` and set
+environment variables (the process environment; this file is documentation,
+not auto-loaded):
 - `WTP_OBS_PASSWORD` — OBS WebSocket password
 - `WTP_OBS_REHEARSAL_PASSWORD` — Rehearsal OBS password
 - `WTP_PLANNER_API_KEY` — Planner API key
+- `WTP_SKYDIVE_PROVIDER` — optional Skydive planner spec (see Skydive Mode)
+- `OPENROUTER_API_KEY` / `NVIDIA_API_KEY` — desk planner keys when the spec is unset
 
 ## Usage
 

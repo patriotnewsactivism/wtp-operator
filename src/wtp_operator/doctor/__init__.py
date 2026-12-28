@@ -112,8 +112,6 @@ class Doctor:
         """Check core dependencies."""
         required = {
             "obswebsocket": "obs-websocket-py",
-            "playwright": "playwright",
-            "pywinauto": "pywinauto",
             "pydantic": "pydantic",
             "pydantic_settings": "pydantic-settings",
             "click": "click",
@@ -123,6 +121,9 @@ class Doctor:
             "yaml": "pyyaml",
             "dotenv": "python-dotenv",
         }
+        if sys.platform == "win32":
+            required["playwright"] = "playwright"
+            required["pywinauto"] = "pywinauto"
 
         for module, package in required.items():
             try:

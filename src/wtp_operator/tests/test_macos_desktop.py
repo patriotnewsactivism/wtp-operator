@@ -65,7 +65,7 @@ def desktop(monkeypatch):
     adapter.objc = SimpleNamespace(autorelease_pool=nullcontext)
     adapter.held_keys, adapter.held_buttons = set(), set()
     adapter._pointer = (0, 0)
-    monkeypatch.setattr(macos_desktop.os, "getuid", lambda: 100)
+    monkeypatch.setattr(macos_desktop.os, "getuid", lambda: 100, raising=False)
     monkeypatch.setattr(macos_desktop.os, "stat", lambda _: SimpleNamespace(st_uid=100))
     monkeypatch.setattr(adapter, "_displays", lambda: [(2, (-800, 100, 0, 700))])
     return adapter

@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,7 @@ KEEP_OPEN = "15m"
 CONNECT_TIMEOUT = 8
 MAX_COMMAND = 4000
 MAX_WINDOWS = 2900
+_MISSING = object()
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$")
 _USER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9 ._@\\-]{0,63}$")
@@ -153,15 +155,17 @@ def _read_registry_payload(path: Path | None = None) -> tuple[Path, Any]:
     try:
         payload = json.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return file, None
+        return file, _MISSING
     except (OSError, ValueError) as exc:
         raise FleetError(f"could not read the fleet registry at {file}") from exc
     return file, payload
 
 
 def _hosts_from_payload(payload: Any) -> list[FleetHost]:
-    if payload is None:
+    if payload is _MISSING:
         return []
+    if payload is None:
+        raise FleetError("the fleet registry must be a computers.json object")
     if isinstance(payload, list):
         rows = payload
     elif isinstance(payload, dict):
@@ -186,6 +190,8 @@ def _hosts_from_payload(payload: Any) -> list[FleetHost]:
 def registry_active_name(path: Path | None = None) -> str | None:
     """Name of the computer marked active in computers.json, if any."""
     _file, payload = _read_registry_payload(path)
+    if payload is _MISSING:
+        return None
     if isinstance(payload, dict):
         active = payload.get("active")
         if isinstance(active, str) and active.strip():
@@ -322,12 +328,34 @@ def ssh_argv(
     return argv
 
 
+def _decode_output(data: bytes | str | None) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, str):
+        return data
+    return data.decode("utf-8", errors="replace")
+
+
+def _read_limited(stream, limit: int | None) -> bytes:
+    kept = bytearray()
+    while True:
+        chunk = stream.read(8192)
+        if not chunk:
+            break
+        if limit is None:
+            kept.extend(chunk)
+        elif len(kept) < limit:
+            kept.extend(chunk[: limit - len(kept)])
+    return bytes(kept)
+
+
 def run_command(
     host: FleetHost,
     command: str,
     *,
     timeout: float = 60,
     wrap: bool = True,
+    max_output: int | None = None,
 ) -> CommandResult:
     """Run one command on a fleet host over key-based SSH."""
     remote = wrap_command(command, host.system) if wrap else command
@@ -336,21 +364,41 @@ def run_command(
     argv = ssh_argv(host, remote)
     started = time.monotonic()
     try:
-        completed = subprocess.run(
+        proc = subprocess.Popen(
             argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,
         )
     except FileNotFoundError as exc:
         raise FleetError("OpenSSH client (ssh) is not installed") from exc
+
+    stdout_box: list[bytes] = []
+    stderr_box: list[bytes] = []
+
+    def take(stream, box: list[bytes]) -> None:
+        box.append(_read_limited(stream, max_output))
+
+    readers = [
+        threading.Thread(target=take, args=(proc.stdout, stdout_box), daemon=True),
+        threading.Thread(target=take, args=(proc.stderr, stderr_box), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    try:
+        code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
+        proc.kill()
+        proc.wait()
+        for reader in readers:
+            reader.join(timeout=1)
         raise FleetError(f"{host.name} did not finish the command in time") from exc
+    for reader in readers:
+        reader.join()
     return CommandResult(
-        code=completed.returncode,
-        stdout=completed.stdout or "",
-        stderr=completed.stderr or "",
+        code=code,
+        stdout=_decode_output(stdout_box[0] if stdout_box else b""),
+        stderr=_decode_output(stderr_box[0] if stderr_box else b""),
         seconds=time.monotonic() - started,
     )
 
@@ -359,9 +407,19 @@ def probe_command(system: str) -> str:
     return "hostname"
 
 
-def test_host(host: FleetHost, *, timeout: float = 15) -> CommandResult:
+def test_host(
+    host: FleetHost,
+    *,
+    timeout: float = 15,
+    max_output: int | None = None,
+) -> CommandResult:
     """Sign in and run a harmless hostname check."""
-    result = run_command(host, probe_command(host.system), timeout=timeout)
+    result = run_command(
+        host,
+        probe_command(host.system),
+        timeout=timeout,
+        max_output=max_output,
+    )
     if result.code != 0:
         detail = result.output[:200] or "the connection closed"
         raise FleetError(f"could not reach {host.name}: {detail}")

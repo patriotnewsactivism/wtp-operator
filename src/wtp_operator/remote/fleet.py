@@ -322,14 +322,17 @@ def fleet_snapshot() -> dict[str, Any]:
     computers: list[dict[str, Any]] = []
     active: str | None = None
     registry_error: str | None = None
-    registry_present = registry_path().is_file()
+    registry_present = False
 
     try:
+        registry_present = registry_path().is_file()
         hosts = load_registry()
         active = registry_active_name()
         computers = [describe_host(host, active=active) for host in hosts]
     except FleetError as exc:
         registry_error = str(exc)
+    except OSError as exc:
+        registry_error = f"could not read the fleet registry at {registry_path()}: {exc}"
 
     if serverless():
         return _unavailable(
@@ -418,7 +421,7 @@ def hub_test_host(name: str, *, log_dir: Path | None = None) -> dict[str, Any]:
         host = get_host(name)
         if host is None:
             raise FleetError(f"there's no computer called {name}")
-        result = test_host(host)
+        result = test_host(host, max_output=MAX_HUB_OUTPUT)
         duration_ms = int((time.monotonic() - started) * 1000)
         _audit(
             logger,
@@ -494,7 +497,7 @@ def hub_run_command(
         if not command.strip():
             raise FleetError("a command is required")
         wait = clamp_timeout(timeout)
-        result = run_command(host, command, timeout=wait)
+        result = run_command(host, command, timeout=wait, max_output=MAX_HUB_OUTPUT)
         duration_ms = int((time.monotonic() - started) * 1000)
         ok = result.code == 0
         _audit(

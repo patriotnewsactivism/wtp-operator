@@ -122,10 +122,10 @@ def test_fleet_test_and_run_return_ssh_output(tmp_path, monkeypatch):
     monkeypatch.setattr(fleet_mod, "ssh_ready", lambda: True)
     monkeypatch.setattr(fleet_mod, "audit_log_dir", lambda: tmp_path / "audit")
 
-    def fake_test(host, timeout=15):
+    def fake_test(host, timeout=15, max_output=None):
         return CommandResult(code=0, stdout=f"{host.name}-host\n", stderr="", seconds=0.12)
 
-    def fake_run(host, command, timeout=60):
+    def fake_run(host, command, timeout=60, max_output=None):
         if host.system == "windows":
             assert "Get-Date" in command
         if host.name == "motog":
@@ -181,7 +181,7 @@ def test_fleet_run_reports_nonzero_exit(tmp_path, monkeypatch):
     monkeypatch.setattr(
         fleet_mod,
         "run_command",
-        lambda host, command, timeout=60: CommandResult(
+        lambda host, command, timeout=60, max_output=None: CommandResult(
             code=2, stdout="", stderr="nope\n", seconds=0.05
         ),
     )
@@ -259,6 +259,46 @@ def test_missing_ssh_binary_is_unavailable(tmp_path, monkeypatch):
             "wtpnews",
             "motog",
         ]
+
+
+def test_null_registry_is_unavailable(tmp_path, monkeypatch):
+    data = tmp_path / "cua"
+    data.mkdir()
+    (data / "computers.json").write_text("null", encoding="utf-8")
+    monkeypatch.setenv("CUA_DATA", str(data))
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setattr(fleet_mod, "ssh_ready", lambda: True)
+
+    with make_client(tmp_path) as client:
+        claim(client)
+        payload = client.get("/api/fleet").json()
+        assert payload["available"] is False
+        assert payload["reason"] == "registry_error"
+        assert "computers.json object" in payload["message"]
+
+
+def test_registry_stat_error_is_unavailable(tmp_path, monkeypatch):
+    class Unreadable:
+        def is_file(self):
+            raise PermissionError("denied")
+
+        def __str__(self):
+            return str(tmp_path / "secret" / "computers.json")
+
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setattr(fleet_mod, "registry_path", lambda: Unreadable())
+    monkeypatch.setattr(fleet_mod, "ssh_ready", lambda: True)
+
+    with make_client(tmp_path) as client:
+        claim(client)
+        listed = client.get("/api/fleet")
+        assert listed.status_code == 200
+        payload = listed.json()
+        assert payload["available"] is False
+        assert payload["reason"] == "registry_error"
+        overview = client.get("/api/overview")
+        assert overview.status_code == 200
+        assert overview.json()["fleet"]["available"] is False
 
 
 def test_ssh_argv_keeps_windows_user_with_space(monkeypatch):

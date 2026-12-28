@@ -459,9 +459,12 @@ sudo WTP_HUB_USER=hermes ./scripts/install_tailnet_hub.sh
 ```
 
 The helper installs a venv under `/opt/wtp-operator`, copies
-`deploy/wtp-remote-hub.service`, writes `/etc/wtp-remote-hub.env` from
-`deploy/wtp-remote-hub.env.example` when that file is missing, and runs
-`tailscale serve` to the local hub. Then:
+`deploy/wtp-remote-hub.service`, and writes `/etc/wtp-remote-hub.env` from
+`deploy/wtp-remote-hub.env.example` when that file is missing. Custom
+`WTP_REMOTE_DATA_DIR` and `CUA_DATA` values are written into a newly created
+env file. The installer refuses to start the hub or enable Tailscale Serve
+until `WTP_REMOTE_SETUP_LOGIN` is set, so only the owner can claim the desk.
+Then:
 
 1. Put the live registry at `/var/lib/wtp-remote/cua/computers.json`
    (see `deploy/computers.tailnet.example.json` for the Tailscale names,
@@ -474,7 +477,8 @@ The helper installs a venv under `/opt/wtp-operator`, copies
    - `WTP_REMOTE_PUBLIC_ORIGIN` set to the exact `https://…ts.net` address
    - `CUA_COMPUTERS_FILE` and `WTP_SSH_KEY`
    - `WTP_REMOTE_SETUP_LOGIN` for the owner Tailscale login
-4. `sudo systemctl restart wtp-remote-hub` and open the serve URL to claim the desk.
+4. Re-run the installer, or `sudo systemctl restart wtp-remote-hub` after
+   Serve is already enabled, and open the serve URL to claim the desk.
 
 The signed-in web desk then lists **SSH Fleet**, can **Test** a host, and can
 **Open Terminal** to run commands. Hub routes: `GET /api/fleet`,

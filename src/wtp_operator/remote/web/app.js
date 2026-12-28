@@ -30,14 +30,15 @@
     pollTimer: null,
     closeDesktop: null,
     fleet: null,
-    fleetProbes: {},
-    fleetBusy: {},
+    fleetProbes: Object.create(null),
+    fleetBusy: Object.create(null),
     terminalHost: "",
-    terminalHistory: {},
-    terminalCursor: {},
+    terminalHistory: Object.create(null),
+    terminalCursor: Object.create(null),
     terminalLog: [],
     terminalBusy: false,
     terminalDraft: "",
+    sessionGen: 0,
   };
 
   const SYSTEM_LABELS = {
@@ -244,6 +245,8 @@
 
   // ---------- login ----------
   function showLogin(message = "") {
+    state.sessionGen += 1;
+    state.terminalBusy = false;
     state.screen = "login";
     setChrome({ signedIn: false, live: false });
     subtitle.textContent = "Enter your PIN";
@@ -295,10 +298,7 @@
 
   async function refresh() {
     try {
-      const [overview, fleet] = await Promise.all([api("/api/overview"), api("/api/fleet")]);
-      state.overview = overview;
-      state.fleet = fleet;
-      renderDashboard();
+      state.overview = await api("/api/overview");
     } catch (error) {
       if (error.status === 401) {
         stopPolling();
@@ -306,7 +306,25 @@
         return;
       }
       toast(error.message, true);
+      return;
     }
+    try {
+      state.fleet = await api("/api/fleet");
+    } catch (error) {
+      if (error.status === 401) {
+        stopPolling();
+        showLogin("Your session ended. Sign in again.");
+        return;
+      }
+      state.fleet = {
+        available: false,
+        reason: "error",
+        message: error.message || "The SSH fleet could not be loaded.",
+        computers: (state.fleet && state.fleet.computers) || [],
+      };
+    }
+    renderDashboard();
+    if (state.screen === "terminal") renderTerminal();
   }
 
   function deviceCard(device) {
@@ -834,8 +852,8 @@
   function selectedTerminalHost() {
     const hosts = terminalHosts();
     if (!hosts.length) return null;
-    const current = hosts.find((host) => host.name === state.terminalHost);
-    return current || hosts[0];
+    if (!state.terminalHost) return hosts[0];
+    return hosts.find((host) => host.name === state.terminalHost) || null;
   }
 
   function formatTerminalEntry(entry) {
@@ -856,6 +874,7 @@
     if (state.screen !== "terminal") return;
     const host = selectedTerminalHost();
     if (host) state.terminalHost = host.name;
+    const missing = Boolean(state.terminalHost) && !host;
     const options = terminalHosts().map((item) => {
       const selected = host && item.name === host.name ? " selected" : "";
       const system = SYSTEM_LABELS[item.system] || item.system;
@@ -863,7 +882,9 @@
     }).join("");
     const hint = host
       ? `${host.user}@${host.address}:${host.port}`
-      : "No fleet computer is selected.";
+      : missing
+        ? `${state.terminalHost} is no longer in the fleet registry. Pick another computer.`
+        : "No fleet computer is selected.";
     const shellHint = host && host.system === "windows"
       ? "Windows commands run in PowerShell. Quote paths that contain spaces."
       : host && host.system === "android"
@@ -922,10 +943,12 @@
 
   async function probeFleet(name) {
     if (!name || state.fleetBusy[name]) return;
+    const generation = state.sessionGen;
     state.fleetBusy[name] = true;
     if (state.screen === "dashboard") renderDashboard();
     try {
       const result = await api("/api/fleet/test", { method: "POST", body: { name } });
+      if (generation !== state.sessionGen) return;
       state.fleetProbes[name] = result;
       if (result.status === "unavailable") {
         toast(result.message || "SSH fleet is unavailable", true);
@@ -935,30 +958,41 @@
         toast(result.error || `${name} did not answer`, true);
       }
     } catch (error) {
+      if (generation !== state.sessionGen) return;
       state.fleetProbes[name] = { status: "failed", error: error.message };
       toast(error.message, true);
     } finally {
-      state.fleetBusy[name] = false;
-      if (state.screen === "dashboard") renderDashboard();
+      if (generation === state.sessionGen) {
+        state.fleetBusy[name] = false;
+        if (state.screen === "dashboard") renderDashboard();
+      }
     }
   }
 
   async function runTerminalCommand(command) {
     const host = selectedTerminalHost();
     const text = String(command || "").trim();
-    if (!host || !text || state.terminalBusy) return;
+    if (!host || !text || state.terminalBusy) {
+      if (!host && state.terminalHost) {
+        toast("That fleet computer is no longer in the registry. Pick another.", true);
+        renderTerminal();
+      }
+      return;
+    }
     const history = state.terminalHistory[host.name] || [];
     if (history[history.length - 1] !== text) history.push(text);
     state.terminalHistory[host.name] = history.slice(-50);
-    state.terminalCursor[host.name] = history.length;
+    state.terminalCursor[host.name] = state.terminalHistory[host.name].length;
     state.terminalDraft = "";
     state.terminalBusy = true;
+    const generation = state.sessionGen;
     renderTerminal();
     try {
       const result = await api("/api/fleet/run", {
         method: "POST",
         body: { name: host.name, command: text },
       });
+      if (generation !== state.sessionGen) return;
       state.terminalLog.push({
         name: host.name,
         command: text,
@@ -970,6 +1004,7 @@
         error: result.error || result.message || "",
       });
     } catch (error) {
+      if (generation !== state.sessionGen) return;
       state.terminalLog.push({
         name: host.name,
         command: text,
@@ -979,8 +1014,10 @@
         error: error.message,
       });
     } finally {
-      state.terminalBusy = false;
-      renderTerminal();
+      if (generation === state.sessionGen) {
+        state.terminalBusy = false;
+        renderTerminal();
+      }
     }
   }
 
@@ -1377,6 +1414,8 @@
     skydiveVoiceStop();
     state.closeDesktop?.();
     state.closeDesktop = null;
+    state.sessionGen += 1;
+    state.terminalBusy = false;
     try {
       await api("/api/logout", { method: "POST" });
     } catch (_) {

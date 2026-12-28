@@ -45,7 +45,21 @@ fi
 
 if [[ ! -f "$ENV_FILE" ]]; then
   install -m 640 "$ROOT/deploy/wtp-remote-hub.env.example" "$ENV_FILE"
+  sed -i "s|^WTP_REMOTE_DATA_DIR=.*|WTP_REMOTE_DATA_DIR=${DATA_DIR}|" "$ENV_FILE"
+  sed -i "s|^CUA_DATA=.*|CUA_DATA=${CUA_DIR}|" "$ENV_FILE"
+  sed -i "s|^CUA_COMPUTERS_FILE=.*|CUA_COMPUTERS_FILE=${CUA_DIR}/computers.json|" "$ENV_FILE"
+  sed -i "s|^WTP_SSH_KEY=.*|WTP_SSH_KEY=${CUA_DIR}/id_ed25519|" "$ENV_FILE"
   echo "wrote $ENV_FILE — set WTP_REMOTE_PUBLIC_ORIGIN and WTP_REMOTE_SETUP_LOGIN before claiming the desk"
+fi
+
+owner_login="$(
+  sed -n 's/^WTP_REMOTE_SETUP_LOGIN=//p' "$ENV_FILE" \
+    | tail -n 1 \
+    | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^"//;s/"$//'
+)"
+if [[ -z "${owner_login}" ]]; then
+  echo "set WTP_REMOTE_SETUP_LOGIN in $ENV_FILE before starting the hub or enabling Tailscale Serve" >&2
+  exit 1
 fi
 
 install -m 644 "$ROOT/deploy/wtp-remote-hub.service" "$UNIT_PATH"
@@ -54,6 +68,8 @@ sed -i "s/^Group=.*/Group=${SERVICE_USER}/" "$UNIT_PATH"
 sed -i "s|^WorkingDirectory=.*|WorkingDirectory=${PREFIX}|" "$UNIT_PATH"
 sed -i "s|^ExecStart=.*|ExecStart=${PREFIX}/.venv/bin/wtp-remote|" "$UNIT_PATH"
 sed -i "s|^EnvironmentFile=.*|EnvironmentFile=${ENV_FILE}|" "$UNIT_PATH"
+sed -i "s|^ReadWritePaths=.*|ReadWritePaths=${DATA_DIR}|" "$UNIT_PATH"
+sed -i "s|^ReadOnlyPaths=.*|ReadOnlyPaths=${CUA_DIR}|" "$UNIT_PATH"
 
 systemctl daemon-reload
 systemctl enable --now wtp-remote-hub.service

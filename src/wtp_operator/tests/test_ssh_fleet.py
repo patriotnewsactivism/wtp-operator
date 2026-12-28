@@ -124,6 +124,40 @@ def test_missing_registry_is_empty(tmp_path, monkeypatch):
     assert load_registry() == []
 
 
+def test_null_registry_is_rejected(tmp_path, monkeypatch):
+    path = tmp_path / "computers.json"
+    path.write_text("null", encoding="utf-8")
+    monkeypatch.setenv("CUA_COMPUTERS_FILE", str(path))
+    with pytest.raises(FleetError, match="computers.json object"):
+        load_registry()
+
+
+def test_run_command_replaces_invalid_utf8_and_caps_output(monkeypatch):
+    import io
+
+    host = FleetHost("Mint Box", "linux", "10.0.0.8", "wtp", 22)
+
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            self.returncode = 0
+            self.stdout = io.BytesIO(b"ok\xff" + b"x" * 40)
+            self.stderr = io.BytesIO(b"err\xfe")
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            return None
+
+    monkeypatch.setattr(ssh_mod, "sharing_supported", lambda: False)
+    monkeypatch.setattr(ssh_mod, "ssh_argv", lambda host, remote: ["ssh", host.address, remote])
+    monkeypatch.setattr(ssh_mod.subprocess, "Popen", FakePopen)
+    result = ssh_mod.run_command(host, "printf hi", timeout=5, max_output=8)
+    assert result.code == 0
+    assert result.stdout == "ok\ufffdxxxxx"
+    assert result.stderr == "err\ufffd"
+
+
 def test_rejects_option_like_address(tmp_path, monkeypatch):
     write_registry(
         tmp_path,
@@ -222,6 +256,8 @@ def test_vast_alias_still_verifies_instance_and_gpu(monkeypatch):
 
 
 def test_fleet_fallback_when_alias_ssh_fails(fleet_env, monkeypatch):
+    import io
+
     calls = []
 
     def fake_run(command, **kwargs):
@@ -230,8 +266,21 @@ def test_fleet_fallback_when_alias_ssh_fails(fleet_env, monkeypatch):
             return SimpleNamespace(returncode=255, stdout="", stderr="no alias")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            calls.append(command)
+            self.returncode = 0
+            self.stdout = io.BytesIO(b"")
+            self.stderr = io.BytesIO(b"")
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            return None
+
     monkeypatch.setattr("wtp_operator.desktop_actions.subprocess.run", fake_run)
-    monkeypatch.setattr(ssh_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(ssh_mod.subprocess, "Popen", FakePopen)
     result = run_action(DesktopAction(target="hermes-contabo", action="system.status"))
     assert result["status"] == "reachable"
     assert any(isinstance(item, list) and "hermes.example" in item for item in calls)
@@ -240,7 +289,7 @@ def test_fleet_fallback_when_alias_ssh_fails(fleet_env, monkeypatch):
 def test_fleet_run_requires_approval_and_writes_audit(fleet_env, tmp_path, monkeypatch):
     ran = []
 
-    def fake_run(host, command, timeout=60):
+    def fake_run(host, command, timeout=60, max_output=None):
         ran.append((host.name, command, timeout))
         return ssh_mod.CommandResult(code=0, stdout="ok\n", stderr="")
 

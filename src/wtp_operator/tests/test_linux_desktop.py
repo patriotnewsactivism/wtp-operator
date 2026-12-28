@@ -1,3 +1,4 @@
+import sys
 from io import BytesIO
 from subprocess import TimeoutExpired
 from types import SimpleNamespace
@@ -7,11 +8,13 @@ import pytest
 from wtp_operator import linux_desktop as linux
 from wtp_operator.remote.live_protocol import Button, Key, Scroll
 
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux", reason="Linux desktop helpers use POSIX uid APIs"
+)
+
 
 def test_cinnamon_lock_checks_both_sources_and_fail_closed(monkeypatch):
-    output = (
-        f"Active=yes\nRemote=no\nLockedHint=no\nType=x11\nUser={linux.os.getuid()}\nDisplay=:0"
-    )
+    output = f"Active=yes\nRemote=no\nLockedHint=no\nType=x11\nUser={linux.os.getuid()}\nDisplay=:0"
     replies = [output, "(false,)"]
     monkeypatch.setattr(linux, "_query", lambda *_: replies.pop(0))
     assert linux._unlocked("c1", ":0.0")
@@ -47,7 +50,11 @@ def test_unsupported_session_is_denied_at_start(monkeypatch, session_type, displ
 
 def test_text_uses_key_levels_without_changing_layout():
     assert linux._text_keys([(97, 65), (42, 0), (49, 33)], 30, "aA*1!") == [
-        (30, False), (30, True), (31, False), (32, False), (32, True),
+        (30, False),
+        (30, True),
+        (31, False),
+        (32, False),
+        (32, True),
     ]
     for invalid in ["a\nn", "é", "a\t"]:
         with pytest.raises(RuntimeError, match="keyboard map"):
@@ -57,8 +64,9 @@ def test_text_uses_key_levels_without_changing_layout():
 @pytest.fixture
 def desktop():
     desktop = linux.LinuxDesktop.__new__(linux.LinuxDesktop)
-    desktop._x = SimpleNamespace(KeyPress=2, KeyRelease=3, ButtonPress=4,
-                                ButtonRelease=5, MotionNotify=6)
+    desktop._x = SimpleNamespace(
+        KeyPress=2, KeyRelease=3, ButtonPress=4, ButtonRelease=5, MotionNotify=6
+    )
     desktop.held_keys = {}
     desktop.held_buttons = set()
     desktop.require_ready = lambda: None
@@ -80,8 +88,11 @@ def test_button_position_and_key_release(desktop):
     )
     target.release()
     assert observed == [
-        ((2, 31), {}), ((6,), {"root": 1, "x": 99, "y": 30}),
-        ((4, 1), {}), ((3, 31), {}), ((5, 1), {}),
+        ((2, 31), {}),
+        ((6,), {"root": 1, "x": 99, "y": 30}),
+        ((4, 1), {}),
+        ((3, 31), {}),
+        ((5, 1), {}),
     ]
     target.release()
     assert not target.held_keys and not target.held_buttons

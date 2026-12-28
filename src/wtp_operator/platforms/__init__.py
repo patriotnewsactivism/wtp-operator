@@ -261,70 +261,69 @@ class WindowsUIAAdapter(BaseDesktopAdapter):
         }
 
 
-class MacAccessibilityAdapter(BaseDesktopAdapter):
-    """macOS Accessibility adapter - placeholder for Apple Accessibility API."""
+class UnsupportedDesktopAdapter(BaseDesktopAdapter):
+    """Placeholder adapter that refuses every desktop action with a stable status.
+
+    macOS Accessibility and Linux AT-SPI are not wired in this package. Callers
+    get an explicit unsupported result instead of a silent no-op or a stdout
+    message. Live Remote Desk control uses ``macos_desktop`` / ``linux_desktop``.
+    """
+
+    platform_name = "unsupported"
+    reason = "Desktop accessibility adapter is not implemented on this platform"
 
     def __init__(self):
         super().__init__()
-        self._ax_app = None
+        self._last_error = self.reason
 
-    async def connect(self, app_name: Optional[str] = None) -> bool:
-        # Would use pyatom or similar for Apple Accessibility
-        # For now, return False indicating not implemented
-        print("macOS Accessibility adapter not yet implemented")
+    async def connect(self, app_name: str | None = None) -> bool:
+        self._connected = False
+        self._last_error = self.reason
         return False
 
     async def disconnect(self) -> None:
-        pass
+        self._connected = False
 
     def set_verifier(self, verifier: StateVerifier) -> None:
         self.verifier = verifier
 
     async def execute_action(self, action: PlannerAction, run_context: RunContext) -> ActionResult:
-        from datetime import datetime
-        result = ActionResult(
+        return ActionResult(
             action_id=action.action_id,
             run_id=run_context.run_id,
             status=ActionStatus.FAILED,
-            error="macOS adapter not implemented",
+            error=self.reason,
+            observed_state=await self.get_state(),
         )
-        return result
 
     async def get_state(self) -> dict[str, Any]:
-        return {"connected": False, "platform": "macos"}
+        return {
+            "connected": False,
+            "platform": self.platform_name,
+            "supported": False,
+            "status": "unsupported",
+            "error": self.reason,
+        }
 
 
-class LinuxATSPIAdapter(BaseDesktopAdapter):
-    """Linux AT-SPI adapter for Wayland/X11 - placeholder."""
+class MacAccessibilityAdapter(UnsupportedDesktopAdapter):
+    """macOS Accessibility adapter — not implemented; refuses with an explicit status."""
 
-    def __init__(self):
-        super().__init__()
-        self._atspi_app = None
+    platform_name = "macos"
+    reason = (
+        "macOS Accessibility adapter is not implemented; "
+        "use the Remote Desk Mac agent for live desktop control"
+    )
 
-    async def connect(self, app_name: Optional[str] = None) -> bool:
-        # Would use dogtail or AT-SPI directly
-        # For now, return False indicating not implemented
-        print("Linux AT-SPI adapter not yet implemented")
-        return False
 
-    async def disconnect(self) -> None:
-        pass
+class LinuxATSPIAdapter(UnsupportedDesktopAdapter):
+    """Linux AT-SPI adapter — not implemented; refuses with an explicit status."""
 
-    def set_verifier(self, verifier: StateVerifier) -> None:
-        self.verifier = verifier
-
-    async def execute_action(self, action: PlannerAction, run_context: RunContext) -> ActionResult:
-        from datetime import datetime
-        result = ActionResult(
-            action_id=action.action_id,
-            run_id=run_context.run_id,
-            status=ActionStatus.FAILED,
-            error="Linux AT-SPI adapter not implemented",
-        )
-        return result
-
-    async def get_state(self) -> dict[str, Any]:
-        return {"connected": False, "platform": "linux"}
+    platform_name = "linux"
+    reason = (
+        "Linux AT-SPI adapter is not implemented; "
+        "use the Remote Desk Linux Mint agent for live desktop control"
+    )
 
 
 class HeadlessAdapter(BaseDesktopAdapter):

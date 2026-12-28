@@ -34,7 +34,8 @@ dependencies = [
     "pillow>=10.4; sys_platform == 'win32'",
     "psutil>=6.1; sys_platform == 'win32'",
     "sounddevice>=0.5.5; sys_platform == 'win32'",
-    "playwright>=1.43.0; sys_platform == 'win32'"
+    "playwright>=1.43.0; sys_platform == 'win32'",
+    "pywinauto>=0.6.8; sys_platform == 'win32'"
 ]
 
 [project.optional-dependencies]
@@ -53,7 +54,6 @@ dev = [
     "ruff>=0.5.0",
     "mypy>=1.10.0",
     "playwright>=1.43.0",
-    "pywinauto>=0.6.8",
     "pytest-mock>=3.14.0"
 ]
 voice = [

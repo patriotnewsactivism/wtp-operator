@@ -408,7 +408,8 @@
         </div>
         <p>Say or type what should happen. Tap <strong>Speak</strong> once and it keeps listening —
            each phrase runs as you finish it. Instant commands and known templates run through the
-           freefall engine with no model; anything else goes to the planner.</p>
+           freefall engine with no model; anything else goes to the planner. This card is a dry run:
+           it prepares command lines and never sends them to a computer.</p>
         <form id="skydive-form">
           <div class="field">
             <label for="skydive-text">What should happen?</label>

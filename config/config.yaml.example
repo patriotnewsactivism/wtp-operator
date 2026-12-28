@@ -41,7 +41,7 @@ planner:
   # endpoint: "https://integrate.api.nvidia.com/v1/systemone" 
   # model: "nvidia/nemotron-3.5-decision-8b"   
   # model: "Qwen3.5-4B"  # For Hermes
-  # api_key: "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"                                                                 # Set via WTP_PLANNER_API_KEY
+  # api_key: ""  # Never put a key here. Set WTP_PLANNER_API_KEY instead.
   # context_window: 8192
   # temperature: 0.1
   # max_tokens: 512

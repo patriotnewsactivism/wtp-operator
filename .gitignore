@@ -10,6 +10,8 @@ htmlcov/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
 
 # Distribution
 dist/

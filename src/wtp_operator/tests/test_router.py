@@ -107,7 +107,16 @@ class TestTemplates:
     def test_browser_only_templates_need_a_known_browser(self):
         assert rt.route("close this tab") is None
         assert rt.route("focus the address bar") is None
-        assert rt.route("close this tab", app="Safari").intent.keys == ("cmd", "w")
+        # Pin the OS: freefall treats a missing platform as macOS off Windows,
+        # so a host-default assertion would fail on a Windows runner.
+        assert rt.route("close this tab", platform="macos", app="Safari").intent.keys == (
+            "cmd",
+            "w",
+        )
+        assert rt.route("close this tab", platform="windows", app="Safari").intent.keys == (
+            "control",
+            "w",
+        )
 
     def test_screenshot_has_no_shortcut_off_macos(self):
         assert rt.route("take a screenshot", platform="windows") is None

@@ -127,8 +127,10 @@ async def _interactive_loop(op: WTPOperator):
     "--provider",
     default=None,
     envvar="WTP_SKYDIVE_PROVIDER",
-    help="Model provider for non-instant requests: openai:<model>, anthropic:<model>, "
-    "openai-compatible:<model> for a local server, or fake:demo offline (default: instant only)",
+    help="Model provider for non-instant requests: openrouter:<model>, nvidia:<model>, "
+    "openai-compatible:<model> for a local server, or fake:demo offline. "
+    "The CLI uses this flag or WTP_SKYDIVE_PROVIDER only; it does not auto-pick a key. "
+    "OpenAI, Anthropic, Gemini and Grok specs are refused.",
 )
 @click.pass_context
 def skydive(ctx, request, interactive, target_platform, app, width, height, live, provider):

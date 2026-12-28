@@ -7,7 +7,9 @@ import contextlib
 import json
 import os
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
@@ -23,17 +25,57 @@ from wtp_operator.remote.live_protocol import (
 )
 
 
-def proxy_terminates_tls() -> bool:
+def proxy_terminates_tls(environ: Mapping[str, str] | None = None) -> bool:
     """Set when a TLS proxy forwards plain ws to this desk (WTP_REMOTE_TRUST_PROXY=1)."""
-    return os.environ.get("WTP_REMOTE_TRUST_PROXY") == "1"
+    env = os.environ if environ is None else environ
+    return env.get("WTP_REMOTE_TRUST_PROXY") == "1"
+
+
+def configured_public_origin(environ: Mapping[str, str] | None = None) -> str:
+    """The exact browser origin this desk is reached at, or empty when unset/invalid.
+
+    ``WTP_REMOTE_PUBLIC_ORIGIN`` must be an ``http`` or ``https`` origin with a
+    host and no userinfo, path, query or fragment. A malformed value is ignored
+    so a typo cannot widen who may open a live desktop socket.
+    """
+    env = os.environ if environ is None else environ
+    raw = (env.get("WTP_REMOTE_PUBLIC_ORIGIN") or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return ""
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password is not None
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def request_origin_for(socket: WebSocket) -> str:
+    """Origin the phone page should present, accounting for a TLS-terminating proxy."""
+    host = socket.headers.get("host", "")
+    scheme = "https" if socket.url.scheme == "wss" or proxy_terminates_tls() else "http"
+    return f"{scheme}://{host}"
 
 
 def secure_socket(socket: WebSocket) -> bool:
     loopback = ("127.0.0.1", "::1")
-    return socket.url.scheme == "wss" or proxy_terminates_tls() or (
-        socket.url.hostname in ("localhost", *loopback)
-        and socket.client is not None
-        and socket.client.host in loopback
+    return (
+        socket.url.scheme == "wss"
+        or proxy_terminates_tls()
+        or (
+            socket.url.hostname in ("localhost", *loopback)
+            and socket.client is not None
+            and socket.client.host in loopback
+        )
     )
 
 
@@ -46,9 +88,10 @@ def origin_allowed(origin: str, request_origin: str) -> bool:
     """
     if not origin:
         return False
-    if origin == request_origin:
+    origin = origin.rstrip("/")
+    if origin == request_origin.rstrip("/"):
         return True
-    public = os.environ.get("WTP_REMOTE_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    public = configured_public_origin()
     return bool(public) and origin == public
 
 
@@ -156,12 +199,10 @@ class LiveRelay:
 
     async def controller(self, socket: WebSocket, device_id: str) -> None:
         origin = socket.headers.get("origin", "")
-        host = socket.headers.get("host", "")
-        scheme = "https" if socket.url.scheme == "wss" else "http"
         if not secure_socket(socket):
             await close(socket, 1008, "Live control needs HTTPS")
             return
-        if not origin_allowed(origin, f"{scheme}://{host}"):
+        if not origin_allowed(origin, request_origin_for(socket)):
             await close(socket, 1008, "Origin not allowed")
             return
         if not self.authorize_phone(socket):

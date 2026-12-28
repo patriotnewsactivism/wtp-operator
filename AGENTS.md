@@ -50,8 +50,11 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
   errors. The engine tries the instant grammar, then
   the router tier (`wtp_operator/router.py`: phrase templates with slots, e.g.
   "google best pizza in chicago", "scroll to the top"), and only what neither
-  reads is planned — and only when `WTP_SKYDIVE_PROVIDER` is set; otherwise it
-  returns `needs_model`.
+  reads is planned. Planning uses `configured_provider()`: `WTP_SKYDIVE_PROVIDER`
+  when set to a permitted spec, otherwise OpenRouter or NVIDIA from the keys in
+  the environment. With no permitted provider the desk returns `needs_model`.
+  The CLI `wtp-operator skydive` is different: it plans only when `--provider`
+  or `WTP_SKYDIVE_PROVIDER` is set, and does not auto-pick a key.
 - Preset info is stored once in the hub's `settings` table and fetched by an agent at
   session start (`GET /api/agent/profile`). `remote/intents.py` parses plain-language
   desktop steps; `remote/operator.py` executes them on any desktop adapter. A sentence
@@ -63,9 +66,10 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
 - The live desktop WebSocket needs three things. `WTP_REMOTE_DESKTOP=1` mounts the relay
   routes at all. A secure socket: `wss`, loopback, or `WTP_REMOTE_TRUST_PROXY=1` when a TLS
   proxy forwards plain `ws` (the Base44 preview proxy does not pass the TLS scheme). And, for
-  the phone, an `Origin` equal to `Host` — or to `WTP_REMOTE_PUBLIC_ORIGIN`, the exact public
-  address, when a proxy rewrites `Host`. The sandbox compose sets all three; without them
-  **Control desktop** connects and then drops.
+  the phone, an `Origin` equal to `https://Host` when the socket is `wss` or the proxy is
+  trusted, otherwise `http://Host` — or to `WTP_REMOTE_PUBLIC_ORIGIN`, the exact public
+  address, when a proxy rewrites `Host`. A malformed public origin is ignored. The sandbox
+  compose sets the relay flags; without them **Control desktop** connects and then drops.
 
 ## Checking the app
 

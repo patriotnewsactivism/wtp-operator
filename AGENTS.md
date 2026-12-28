@@ -36,7 +36,11 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
 - Shared SSH fleet control reads `computers.json` from `CUA_COMPUTERS_FILE` or `$CUA_DATA`
   (`~/.cua` by default), the computer-use / wtpn-cua registry. `wtp-operator fleet list|test|run`
   uses key-based BatchMode SSH; `fleet run` is approval-gated and audited. `hermes-contabo`
-  and `vast-production` still try their existing SSH aliases first.
+  and `vast-production` still try their existing SSH aliases first. The signed-in web desk
+  lists the same fleet at `GET /api/fleet` and can probe or run a command through
+  `POST /api/fleet/test` and `POST /api/fleet/run`. Serverless hosts, a missing registry,
+  or a missing `ssh` binary return `available: false` instead of a 500. Live desktop and
+  the SSH fleet need the persistent hub (`WTP_REMOTE_DESKTOP=1`) on a tailnet host.
 - Agent tokens are per-computer bearer tokens (hashed at rest); the phone uses an
   HMAC-signed, HttpOnly session cookie.
 - The dashboard's **Skydive** card posts to `/api/skydive/stream`, which runs the

@@ -1,0 +1,23 @@
+[Unit]
+Description=WTP Remote Desk persistent hub
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hermes
+Group=hermes
+WorkingDirectory=/opt/wtp-operator
+EnvironmentFile=/etc/wtp-remote-hub.env
+ExecStart=/opt/wtp-operator/.venv/bin/wtp-remote
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+# The hub needs outbound SSH to the tailnet fleet and a writable data dir.
+ReadWritePaths=/var/lib/wtp-remote
+ReadOnlyPaths=/var/lib/wtp-remote/cua
+
+[Install]
+WantedBy=multi-user.target

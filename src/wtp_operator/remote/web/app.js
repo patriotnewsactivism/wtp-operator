@@ -29,6 +29,22 @@
     modalOpen: false,
     pollTimer: null,
     closeDesktop: null,
+    fleet: null,
+    fleetProbes: {},
+    fleetBusy: {},
+    terminalHost: "",
+    terminalHistory: {},
+    terminalCursor: {},
+    terminalLog: [],
+    terminalBusy: false,
+    terminalDraft: "",
+  };
+
+  const SYSTEM_LABELS = {
+    mac: "macOS",
+    windows: "Windows",
+    linux: "Linux",
+    android: "Android / Termux",
   };
 
   const TARGET_OPTIONS = [
@@ -279,7 +295,9 @@
 
   async function refresh() {
     try {
-      state.overview = await api("/api/overview");
+      const [overview, fleet] = await Promise.all([api("/api/overview"), api("/api/fleet")]);
+      state.overview = overview;
+      state.fleet = fleet;
       renderDashboard();
     } catch (error) {
       if (error.status === 401) {
@@ -653,6 +671,91 @@
     }
   }
 
+  function availabilityNote() {
+    const overview = state.overview || {};
+    const fleet = state.fleet || {};
+    const desktopOff = overview.desktop_relay === false;
+    const fleetOff = fleet.available === false;
+    if (!desktopOff && !fleetOff) return "";
+    let message = "";
+    if (desktopOff && fleetOff) {
+      message = fleet.message
+        || "Live desktop and the SSH fleet require the persistent hub on a tailnet host.";
+    } else if (fleetOff) {
+      message = fleet.message || "The SSH fleet is not available on this desk.";
+    } else {
+      message = "Control desktop needs the persistent hub with WTP_REMOTE_DESKTOP=1. "
+        + "This desk is not mounting the live desktop relay.";
+    }
+    return `<p class="notice availability-note">${esc(message)}</p>`;
+  }
+
+  function fleetStatus(name) {
+    if (state.fleet && state.fleet.available === false) {
+      return { key: "bad", label: "Unavailable" };
+    }
+    if (state.fleetBusy[name]) return { key: "testing", label: "Testing" };
+    const probe = state.fleetProbes[name];
+    if (!probe) return { key: "", label: "Untested" };
+    if (probe.status === "success") return { key: "online", label: "Reachable" };
+    return { key: "bad", label: "Unreachable" };
+  }
+
+  function fleetCard(host) {
+    const status = fleetStatus(host.name);
+    const system = SYSTEM_LABELS[host.system] || host.system;
+    const busy = Boolean(state.fleetBusy[host.name]);
+    const available = Boolean(state.fleet && state.fleet.available);
+    const probe = state.fleetProbes[host.name];
+    const detail = probe && probe.status !== "success" && probe.error
+      ? `<p class="fleet-error">${esc(probe.error)}</p>`
+      : probe && probe.output
+        ? `<p class="fleet-ok">${esc(probe.output)}</p>`
+        : "";
+    return `
+      <article class="card device fleet-card" data-fleet-card="${esc(host.name)}">
+        <div class="device-head">
+          <div>
+            <h3 class="device-name">${esc(host.name)}</h3>
+            <p class="device-meta">
+              <span class="badge">${esc(system)}</span>
+              ${host.active ? `<span class="badge demo">Active</span>` : ""}
+            </p>
+          </div>
+          <span class="state ${status.key}">
+            <span class="dot"></span>${esc(status.label)}
+          </span>
+        </div>
+        <p class="fleet-meta">${esc(host.user)}@${esc(host.address)}:${esc(host.port)}</p>
+        ${detail}
+        <div class="actions">
+          <button class="btn" type="button" data-act="fleet-test" data-fleet="${esc(host.name)}"
+                  ${!available || busy ? "disabled" : ""}>Test</button>
+          <button class="btn primary" type="button" data-act="fleet-terminal" data-fleet="${esc(host.name)}"
+                  ${!available ? "disabled" : ""}>Open Terminal</button>
+        </div>
+      </article>`;
+  }
+
+  function fleetSection() {
+    const fleet = state.fleet || { computers: [], available: false };
+    const computers = fleet.computers || [];
+    const markup = computers.length
+      ? computers.map(fleetCard).join("")
+      : `<div class="card empty">${fleet.available
+        ? "No computers in the shared registry yet."
+        : "The SSH fleet is listed here when this desk can read computers.json."}</div>`;
+    return `
+      <section>
+        <div class="section-head">
+          <h2>SSH Fleet</h2>
+          <button class="link-btn" type="button" data-act="fleet-terminal"
+                  ${fleet.available && computers.length ? "" : "disabled"}>Open Terminal</button>
+        </div>
+        <div class="devices">${markup}</div>
+      </section>`;
+  }
+
   function renderDashboard() {
     if (!state.overview || state.screen !== "dashboard") return;
     const { devices, commands } = state.overview;
@@ -670,6 +773,7 @@
       : `<div class="card empty">Nothing sent yet. Pick a computer above and tap an action.</div>`;
 
     view.innerHTML = `
+      ${availabilityNote()}
       <section class="card voice-hint">
         <div class="voice-hint-head">
           <h3>Voice control</h3>
@@ -689,6 +793,7 @@
         </div>
         <div class="devices">${deviceMarkup}</div>
       </section>
+      ${fleetSection()}
       <section>
         <div class="section-head"><h2>Activity</h2></div>
         <div class="card activity">${activityMarkup}</div>
@@ -719,6 +824,163 @@
           /* ignore */
         }
       }
+    }
+  }
+
+  function terminalHosts() {
+    return (state.fleet && state.fleet.computers) || [];
+  }
+
+  function selectedTerminalHost() {
+    const hosts = terminalHosts();
+    if (!hosts.length) return null;
+    const current = hosts.find((host) => host.name === state.terminalHost);
+    return current || hosts[0];
+  }
+
+  function formatTerminalEntry(entry) {
+    const stamp = entry.seconds != null ? ` · ${entry.seconds}s` : "";
+    const code = entry.code != null ? `exit ${entry.code}` : (entry.status || "");
+    const stdout = entry.stdout ? `\n${entry.stdout}` : "";
+    const stderr = entry.stderr ? `\n${entry.stderr}` : "";
+    const error = entry.error && !entry.stderr ? `\n${entry.error}` : "";
+    return `$ ${entry.command}\n[${entry.name}] ${code}${stamp}${stdout}${stderr}${error}`;
+  }
+
+  function terminalOutputText() {
+    if (!state.terminalLog.length) return "Commands you run will show stdout, stderr, and the exit code here.";
+    return state.terminalLog.map(formatTerminalEntry).join("\n\n");
+  }
+
+  function renderTerminal() {
+    if (state.screen !== "terminal") return;
+    const host = selectedTerminalHost();
+    if (host) state.terminalHost = host.name;
+    const options = terminalHosts().map((item) => {
+      const selected = host && item.name === host.name ? " selected" : "";
+      const system = SYSTEM_LABELS[item.system] || item.system;
+      return `<option value="${esc(item.name)}"${selected}>${esc(item.name)} · ${esc(system)}</option>`;
+    }).join("");
+    const hint = host
+      ? `${host.user}@${host.address}:${host.port}`
+      : "No fleet computer is selected.";
+    const shellHint = host && host.system === "windows"
+      ? "Windows commands run in PowerShell. Quote paths that contain spaces."
+      : host && host.system === "android"
+        ? "Termux uses bash on port 8022."
+        : "Commands run over the multiplexed SSH session.";
+    const placeholder = host && host.system === "windows"
+      ? "Get-Date"
+      : host && host.system === "android"
+        ? "id"
+        : "uname -a";
+    view.innerHTML = `
+      <section class="card terminal-panel">
+        <div class="desktop-toolbar">
+          <button class="btn ghost" type="button" data-act="terminal-back">Back</button>
+          <strong>SSH / Terminal</strong>
+        </div>
+        <div class="field">
+          <label for="terminal-host">Fleet computer</label>
+          <select id="terminal-host" data-terminal-host>${options}</select>
+        </div>
+        <p class="hint">${esc(hint)}</p>
+        <p class="hint">${esc(shellHint)}</p>
+        <pre class="terminal-output" id="terminal-output">${esc(terminalOutputText())}</pre>
+        <form id="terminal-form" class="terminal-form" novalidate>
+          <input id="terminal-command" data-terminal-command type="text" maxlength="4000"
+                 autocomplete="off" spellcheck="false" placeholder="${esc(placeholder)}"
+                 value="${esc(state.terminalDraft)}" ${state.terminalBusy || !host ? "disabled" : ""} />
+          <button class="btn primary" type="submit" ${state.terminalBusy || !host ? "disabled" : ""}>
+            ${state.terminalBusy ? "Running…" : "Run"}
+          </button>
+        </form>
+        <div class="actions">
+          <button class="btn" type="button" data-act="terminal-clear">Clear</button>
+          <button class="btn" type="button" data-act="terminal-copy">Copy output</button>
+        </div>
+      </section>`;
+    const field = document.getElementById("terminal-command");
+    if (field && !state.terminalBusy) {
+      field.focus();
+      const length = field.value.length;
+      try { field.setSelectionRange(length, length); } catch (_) { /* ignore */ }
+    }
+    const output = document.getElementById("terminal-output");
+    if (output) output.scrollTop = output.scrollHeight;
+  }
+
+  function openTerminal(name) {
+    stopPolling();
+    skydiveVoiceStop();
+    state.screen = "terminal";
+    if (name) state.terminalHost = name;
+    const host = selectedTerminalHost();
+    subtitle.textContent = host ? `Terminal · ${host.name}` : "SSH / Terminal";
+    renderTerminal();
+  }
+
+  async function probeFleet(name) {
+    if (!name || state.fleetBusy[name]) return;
+    state.fleetBusy[name] = true;
+    if (state.screen === "dashboard") renderDashboard();
+    try {
+      const result = await api("/api/fleet/test", { method: "POST", body: { name } });
+      state.fleetProbes[name] = result;
+      if (result.status === "unavailable") {
+        toast(result.message || "SSH fleet is unavailable", true);
+      } else if (result.status === "success") {
+        toast(result.output || `${name} is reachable`);
+      } else {
+        toast(result.error || `${name} did not answer`, true);
+      }
+    } catch (error) {
+      state.fleetProbes[name] = { status: "failed", error: error.message };
+      toast(error.message, true);
+    } finally {
+      state.fleetBusy[name] = false;
+      if (state.screen === "dashboard") renderDashboard();
+    }
+  }
+
+  async function runTerminalCommand(command) {
+    const host = selectedTerminalHost();
+    const text = String(command || "").trim();
+    if (!host || !text || state.terminalBusy) return;
+    const history = state.terminalHistory[host.name] || [];
+    if (history[history.length - 1] !== text) history.push(text);
+    state.terminalHistory[host.name] = history.slice(-50);
+    state.terminalCursor[host.name] = history.length;
+    state.terminalDraft = "";
+    state.terminalBusy = true;
+    renderTerminal();
+    try {
+      const result = await api("/api/fleet/run", {
+        method: "POST",
+        body: { name: host.name, command: text },
+      });
+      state.terminalLog.push({
+        name: host.name,
+        command: text,
+        status: result.status,
+        stdout: result.stdout || "",
+        stderr: result.stderr || "",
+        code: result.code,
+        seconds: result.seconds,
+        error: result.error || result.message || "",
+      });
+    } catch (error) {
+      state.terminalLog.push({
+        name: host.name,
+        command: text,
+        status: "failed",
+        stdout: "",
+        stderr: "",
+        error: error.message,
+      });
+    } finally {
+      state.terminalBusy = false;
+      renderTerminal();
     }
   }
 
@@ -962,6 +1224,32 @@
       return;
     }
 
+    if (act === "fleet-test") {
+      await probeFleet(trigger.dataset.fleet);
+      return;
+    }
+
+    if (act === "fleet-terminal") {
+      openTerminal(trigger.dataset.fleet || "");
+      return;
+    }
+
+    if (act === "terminal-back") {
+      openDashboard();
+      return;
+    }
+
+    if (act === "terminal-clear") {
+      state.terminalLog = [];
+      renderTerminal();
+      return;
+    }
+
+    if (act === "terminal-copy") {
+      await copy(terminalOutputText());
+      return;
+    }
+
     if (act === "pair") {
       pairingSheet();
       return;
@@ -1037,6 +1325,12 @@
   });
 
   view.addEventListener("submit", (event) => {
+    if (event.target.id === "terminal-form") {
+      event.preventDefault();
+      const field = view.querySelector("[data-terminal-command]");
+      runTerminalCommand(field ? field.value : "");
+      return;
+    }
     if (event.target.id !== "skydive-form") return;
     event.preventDefault();
     const field = view.querySelector("[data-skydive-text]");
@@ -1048,6 +1342,34 @@
     if (input) state.drafts[input.dataset.draftFor] = input.value;
     const skydive = event.target.closest("[data-skydive-text]");
     if (skydive) state.skydiveText = skydive.value;
+    const terminal = event.target.closest("[data-terminal-command]");
+    if (terminal) state.terminalDraft = terminal.value;
+  });
+
+  view.addEventListener("change", (event) => {
+    const select = event.target.closest("[data-terminal-host]");
+    if (!select) return;
+    state.terminalHost = select.value;
+    const host = selectedTerminalHost();
+    subtitle.textContent = host ? `Terminal · ${host.name}` : "SSH / Terminal";
+    renderTerminal();
+  });
+
+  view.addEventListener("keydown", (event) => {
+    const field = event.target.closest("[data-terminal-command]");
+    if (!field || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+    const host = selectedTerminalHost();
+    if (!host) return;
+    const history = state.terminalHistory[host.name] || [];
+    if (!history.length) return;
+    event.preventDefault();
+    let cursor = state.terminalCursor[host.name];
+    if (cursor == null) cursor = history.length;
+    if (event.key === "ArrowUp") cursor = Math.max(0, cursor - 1);
+    else cursor = Math.min(history.length, cursor + 1);
+    state.terminalCursor[host.name] = cursor;
+    state.terminalDraft = cursor === history.length ? "" : history[cursor];
+    field.value = state.terminalDraft;
   });
 
   logoutBtn.addEventListener("click", async () => {
@@ -1061,6 +1383,8 @@
       /* signing out locally is enough */
     }
     state.overview = null;
+    state.fleet = null;
+    state.terminalLog = [];
     showLogin();
   });
 

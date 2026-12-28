@@ -1,0 +1,33 @@
+{
+  "active": "contabo",
+  "computers": [
+    {
+      "name": "macbook",
+      "system": "mac",
+      "address": "gmz-admins-macbook-pro.tail343457.ts.net",
+      "user": "donmatthews",
+      "port": 22
+    },
+    {
+      "name": "contabo",
+      "system": "linux",
+      "address": "vmi3632978.tail343457.ts.net",
+      "user": "hermes",
+      "port": 22
+    },
+    {
+      "name": "wtpnews",
+      "system": "windows",
+      "address": "wtpnews.tail343457.ts.net",
+      "user": "matthew reardon",
+      "port": 22
+    },
+    {
+      "name": "motog",
+      "system": "android",
+      "address": "moto-g---2026.tail343457.ts.net",
+      "user": "u0_a678",
+      "port": 8022
+    }
+  ]
+}

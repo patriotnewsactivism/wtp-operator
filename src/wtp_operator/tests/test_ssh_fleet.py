@@ -84,6 +84,9 @@ def test_load_registry_from_cua_data(fleet_env):
     hosts = load_registry()
     names = [host.name for host in hosts]
     assert names == ["Studio Mac", "Mint Box", "Edit PC", "Pixel", "hermes-contabo"]
+    from wtp_operator.remote.ssh import registry_active_name
+
+    assert registry_active_name() == "Studio Mac"
     pixel = next(host for host in hosts if host.name == "Pixel")
     assert pixel.system == "android"
     assert pixel.port == 8022
@@ -165,7 +168,8 @@ def test_wrap_windows_command_is_encoded_powershell():
 
 
 def test_ssh_argv_uses_batchmode_and_unix_sharing(monkeypatch):
-    monkeypatch.setattr(ssh_mod, "identity_file", lambda: Path("/keys/id_ed25519"))
+    identity = Path("/keys/id_ed25519")
+    monkeypatch.setattr(ssh_mod, "identity_file", lambda: identity)
     monkeypatch.setattr(ssh_mod, "known_hosts_file", lambda: None)
     monkeypatch.setattr(ssh_mod.shutil, "which", lambda _name: "/usr/bin/ssh")
     host = FleetHost("Pixel", "android", "192.168.1.40", "u0_a123", 8022)
@@ -175,7 +179,7 @@ def test_ssh_argv_uses_batchmode_and_unix_sharing(monkeypatch):
     assert "ControlMaster=auto" in argv
     assert "ControlPersist=15m" in argv
     assert "-p" in argv and "8022" in argv
-    assert "-i" in argv and "/keys/id_ed25519" in argv
+    assert "-i" in argv and str(identity) in argv
     assert "IdentitiesOnly=yes" in argv
     assert argv[-2:] == ["192.168.1.40", "exec bash -lc hostname"]
 

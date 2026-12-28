@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from wtp_operator.remote import actions as catalog
+from wtp_operator.remote import fleet as ssh_fleet
 from wtp_operator.remote import profile as presets
 from wtp_operator.remote.integrations import install_integrations, integration_authorized
 from wtp_operator.remote.live import LiveRelay
@@ -83,6 +84,16 @@ class ProfileBody(BaseModel):
 class SkydiveBody(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     device_id: str | None = None
+
+
+class FleetNameBody(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+class FleetRunBody(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    command: str = Field(min_length=1, max_length=4000)
+    timeout: float | None = Field(default=None, ge=1, le=120)
 
 
 # --- app factory --------------------------------------------------------
@@ -276,7 +287,18 @@ def create_app(
             }
             for command in await store.recent_commands()
         ]
-        return {"devices": devices, "commands": commands}
+        snapshot = ssh_fleet.fleet_snapshot()
+        return {
+            "devices": devices,
+            "commands": commands,
+            "desktop_relay": bool(live),
+            "serverless": ssh_fleet.serverless(),
+            "fleet": {
+                "available": snapshot["available"],
+                "reason": snapshot["reason"],
+                "message": snapshot["message"],
+            },
+        }
 
     @app.post("/api/commands", dependencies=[Depends(require_phone)])
     async def send_command(body: CommandBody) -> dict:
@@ -414,6 +436,38 @@ def create_app(
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
+
+    def _fleet_http_error(result: dict) -> None:
+        if result.get("status") == "unavailable":
+            return
+        if result.get("missing"):
+            raise HTTPException(status_code=404, detail=result.get("error") or "Unknown computer")
+        if result.get("invalid"):
+            raise HTTPException(status_code=400, detail=result.get("error") or "Invalid command")
+
+    @app.get("/api/fleet", dependencies=[Depends(require_phone)])
+    async def fleet_list() -> dict:
+        snapshot = ssh_fleet.fleet_snapshot()
+        snapshot["desktop_relay"] = bool(live)
+        snapshot["serverless"] = ssh_fleet.serverless()
+        return snapshot
+
+    @app.post("/api/fleet/test", dependencies=[Depends(require_phone)])
+    async def fleet_test(body: FleetNameBody) -> dict:
+        result = await asyncio.to_thread(ssh_fleet.hub_test_host, body.name)
+        _fleet_http_error(result)
+        return result
+
+    @app.post("/api/fleet/run", dependencies=[Depends(require_phone)])
+    async def fleet_run(body: FleetRunBody) -> dict:
+        result = await asyncio.to_thread(
+            ssh_fleet.hub_run_command,
+            body.name,
+            body.command,
+            timeout=body.timeout,
+        )
+        _fleet_http_error(result)
+        return result
 
     @app.post("/api/pairings", dependencies=[Depends(require_phone)])
     async def create_pairing(body: PairingBody) -> dict:

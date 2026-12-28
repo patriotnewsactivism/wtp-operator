@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -147,16 +148,20 @@ def parse_host(raw: dict[str, Any]) -> FleetHost:
     return host.check()
 
 
-def load_registry(path: Path | None = None) -> list[FleetHost]:
-    """Load fleet hosts from the shared computers.json registry."""
+def _read_registry_payload(path: Path | None = None) -> tuple[Path, Any]:
     file = path or registry_path()
     try:
         payload = json.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return []
+        return file, None
     except (OSError, ValueError) as exc:
         raise FleetError(f"could not read the fleet registry at {file}") from exc
+    return file, payload
 
+
+def _hosts_from_payload(payload: Any) -> list[FleetHost]:
+    if payload is None:
+        return []
     if isinstance(payload, list):
         rows = payload
     elif isinstance(payload, dict):
@@ -176,6 +181,22 @@ def load_registry(path: Path | None = None) -> list[FleetHost]:
         seen.add(key)
         hosts.append(host)
     return hosts
+
+
+def registry_active_name(path: Path | None = None) -> str | None:
+    """Name of the computer marked active in computers.json, if any."""
+    _file, payload = _read_registry_payload(path)
+    if isinstance(payload, dict):
+        active = payload.get("active")
+        if isinstance(active, str) and active.strip():
+            return active.strip()
+    return None
+
+
+def load_registry(path: Path | None = None) -> list[FleetHost]:
+    """Load fleet hosts from the shared computers.json registry."""
+    _file, payload = _read_registry_payload(path)
+    return _hosts_from_payload(payload)
 
 
 def get_host(name: str, hosts: list[FleetHost] | None = None) -> FleetHost | None:
@@ -313,6 +334,7 @@ def run_command(
     if sharing_supported():
         _control_dir().mkdir(mode=0o700, exist_ok=True)
     argv = ssh_argv(host, remote)
+    started = time.monotonic()
     try:
         completed = subprocess.run(
             argv,
@@ -329,6 +351,7 @@ def run_command(
         code=completed.returncode,
         stdout=completed.stdout or "",
         stderr=completed.stderr or "",
+        seconds=time.monotonic() - started,
     )
 
 

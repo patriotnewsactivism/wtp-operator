@@ -25,12 +25,21 @@ services:
       - "127.0.0.1:18743:3000"
     volumes:
       - remote-desk-data:/data
+      # Optional read-only SSH fleet: mount the computer-use / wtpn-cua data
+      # directory (computers.json, known_hosts, id_ed25519) and point CUA_DATA
+      # at the in-container path. Leave these commented to keep the desk
+      # pairing-only. Never mount a writable key.
+      # - ${CUA_HOST_DATA:-$HOME/.cua}:/cua:ro
     environment:
       WTP_REMOTE_DATA_DIR: /data
       WTP_REMOTE_DESKTOP: "1"
       WTP_CONTROL_TOKEN: ${WTP_CONTROL_TOKEN:-}
       WTP_CONTROL_DEVICES: ${WTP_CONTROL_DEVICES:-}
       WTP_REMOTE_SETUP_LOGIN: ${WTP_REMOTE_SETUP_LOGIN:?Set the private desk owner's Tailscale login}
+      # Set these after uncommenting the /cua mount above.
+      # CUA_DATA: /cua
+      # CUA_COMPUTERS_FILE: /cua/computers.json
+      # WTP_SSH_KEY: /cua/id_ed25519
     restart: unless-stopped
     healthcheck:
       test:

@@ -33,6 +33,10 @@ sandbox is the **remote desk hub** (`wtp_operator.remote.hub`) on port 3000, run
   never chosen on its own.
 - Remote requests are validated with the same `DesktopAction` schema the local runner uses,
   so the hub can never ask for anything `desktop_actions.run_action` would refuse.
+- Shared SSH fleet control reads `computers.json` from `CUA_COMPUTERS_FILE` or `$CUA_DATA`
+  (`~/.cua` by default), the computer-use / wtpn-cua registry. `wtp-operator fleet list|test|run`
+  uses key-based BatchMode SSH; `fleet run` is approval-gated and audited. `hermes-contabo`
+  and `vast-production` still try their existing SSH aliases first.
 - Agent tokens are per-computer bearer tokens (hashed at rest); the phone uses an
   HMAC-signed, HttpOnly session cookie.
 - The dashboard's **Skydive** card posts to `/api/skydive/stream`, which runs the

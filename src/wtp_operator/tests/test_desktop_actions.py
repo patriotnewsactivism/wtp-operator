@@ -49,3 +49,19 @@ def test_vast_health_requires_the_assigned_worker_and_gpu(monkeypatch):
         run_action(request)
     report.stdout = "61836213\nNVIDIA GeForce RTX 4090\n"
     assert run_action(request)["status"] == "reachable"
+
+
+def test_hermes_status_keeps_the_configured_ssh_alias(monkeypatch):
+    seen = []
+
+    def fake_run(command, **kwargs):
+        seen.append(command)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(desktop_actions.subprocess, "run", fake_run)
+    result = run_action(DesktopAction(target="hermes-contabo", action="system.status"))
+    assert result["status"] == "reachable"
+    assert seen == [[
+        "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+        "hermes-contabo", "true",
+    ]]

@@ -85,6 +85,19 @@ def run_action(request: DesktopAction) -> dict[str, str]:
 
 
 def _remote_status(target: Target) -> dict[str, str]:
+    try:
+        stdout = _alias_remote_stdout(target)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        fleet = _fleet_remote_status(target)
+        if fleet is not None:
+            return fleet
+        raise RuntimeError(
+            f"Could not reach {target} over its configured SSH connection"
+        ) from None
+    return _status_from_report(target, stdout)
+
+
+def _alias_remote_stdout(target: Target) -> str:
     ssh = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
     if target == "hermes-contabo":
         command = [*ssh, "hermes-contabo", "true"]
@@ -96,10 +109,38 @@ def _remote_status(target: Target) -> dict[str, str]:
     report = subprocess.run(command, capture_output=True, text=True, timeout=15)
     if report.returncode:
         raise RuntimeError(f"Could not reach {target} over its configured SSH connection")
+    return report.stdout
+
+
+def _fleet_remote_status(target: Target) -> dict[str, str] | None:
+    """Retry a hardcoded remote target through the shared computers.json fleet."""
+    from wtp_operator.remote.ssh import FleetError, get_host, run_command
+
+    try:
+        host = get_host(target)
+    except FleetError:
+        return None
+    if host is None:
+        return None
+    command = (
+        "true"
+        if target == "hermes-contabo"
+        else 'printf "%s\\n" "$CONTAINER_ID"; nvidia-smi --query-gpu=name --format=csv,noheader'
+    )
+    try:
+        result = run_command(host, command, timeout=15)
+    except FleetError as exc:
+        raise RuntimeError(f"Could not reach {target} over its configured SSH connection") from exc
+    if result.code:
+        raise RuntimeError(f"Could not reach {target} over its configured SSH connection")
+    return _status_from_report(target, result.stdout)
+
+
+def _status_from_report(target: Target, stdout: str) -> dict[str, str]:
     if target == "hermes-contabo":
         return {"status": "reachable", "target": target}
 
-    lines = report.stdout.splitlines()
+    lines = stdout.splitlines()
     if not lines or lines[0].strip() != VAST_INSTANCE or not any("RTX 4090" in line for line in lines[1:]):
         raise RuntimeError("Vast SSH answered but did not verify the assigned production instance and GPU")
     return {"status": "reachable", "target": target, "instance": VAST_INSTANCE, "gpu": "RTX 4090"}

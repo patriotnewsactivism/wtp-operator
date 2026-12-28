@@ -315,6 +315,92 @@ def discover_scenes(ctx):
     asyncio.run(_discover())
 
 
+@cli.group()
+def fleet():
+    """List, probe, and run approval-gated commands on the shared SSH fleet."""
+
+
+@fleet.command("list")
+@click.option("--json", "json_output", is_flag=True, help="Output as JSON")
+def fleet_list(json_output):
+    """Show computers from the shared computers.json registry."""
+    from wtp_operator.remote.ssh import FleetError, load_registry, registry_path
+
+    try:
+        hosts = load_registry()
+    except FleetError as exc:
+        console.print(Panel.fit(f"[red]{exc}[/red]", title="Fleet"))
+        sys.exit(1)
+
+    if json_output:
+        payload = [
+            {
+                "name": host.name,
+                "system": host.system,
+                "address": host.address,
+                "user": host.user,
+                "port": host.port,
+            }
+            for host in hosts
+        ]
+        console.print_json(data=payload)
+        return
+
+    table = Table(title=f"SSH fleet ({registry_path()})")
+    table.add_column("Name", style="cyan")
+    table.add_column("System")
+    table.add_column("Address")
+    table.add_column("User")
+    table.add_column("Port")
+    for host in hosts:
+        table.add_row(host.name, host.system, host.address, host.user, str(host.port))
+    if hosts:
+        console.print(table)
+    else:
+        console.print(Panel.fit("No computers in the shared registry.", title="Fleet"))
+
+
+@fleet.command("test")
+@click.argument("name")
+@click.pass_context
+def fleet_test(ctx, name):
+    """Check key-based SSH connectivity to a named fleet computer."""
+    from wtp_operator.remote.fleet import run_fleet_probe
+
+    dry_run = ctx.find_root().params.get("dry_run") is True
+    result = run_fleet_probe(name, dry_run=dry_run)
+    _print_fleet_result(result)
+    if result["status"] != "success":
+        sys.exit(1)
+
+
+@fleet.command("run")
+@click.argument("name")
+@click.argument("command", nargs=-1, required=True)
+@click.option("--approve", is_flag=True, help="Confirm this command without an interactive prompt")
+@click.option("--timeout", default=60, show_default=True, type=float, help="Seconds to wait")
+@click.pass_context
+def fleet_run(ctx, name, command, approve, timeout):
+    """Run one audited command on a named fleet computer after approval."""
+    from wtp_operator.remote.fleet import run_fleet_command
+
+    dry_run = ctx.find_root().params.get("dry_run") is True
+    remote = " ".join(command)
+    approved = approve
+    if not approved and not dry_run and sys.stdin.isatty():
+        approved = click.confirm(f"Run this command on {name}?\n  {remote}", default=False)
+    result = run_fleet_command(
+        name,
+        remote,
+        approved=approved,
+        dry_run=dry_run,
+        timeout=timeout,
+    )
+    _print_fleet_result(result)
+    if result["status"] != "success":
+        sys.exit(1)
+
+
 @cli.command()
 @click.option("--verbose", "-v", is_flag=True, help="Verbose output")
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON")
@@ -397,6 +483,18 @@ def _print_action_result(title: str, result: dict[str, Any]) -> None:
         table.add_row(key.replace("_", " ").title(), str(value))
 
     console.print(table)
+
+
+def _print_fleet_result(result: dict[str, Any]) -> None:
+    """Print a fleet list/test/run result."""
+    if result.get("error"):
+        console.print(Panel.fit(f"[red]Error:[/red] {result['error']}", title="Fleet"))
+        if result.get("output"):
+            console.print(result["output"])
+        return
+    title = result.get("title") or "Fleet"
+    body = result.get("output") or result.get("status", "")
+    console.print(Panel.fit(str(body), title=title))
 
 
 def _print_help() -> None:

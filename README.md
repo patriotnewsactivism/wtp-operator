@@ -441,6 +441,49 @@ set `WTP_REMOTE_PUBLIC_ORIGIN` to the exact address you open the desk at and
 `WTP_REMOTE_DESKTOP=1` so the live relay is mounted. Direct and `tailscale serve` addresses
 need none of them.
 
+The Vercel desk (`wtp-operator-chi.vercel.app`) is serverless: it can show the
+PIN-protected UI, but it cannot mount the live desktop relay or open SSH
+sessions to the Tailscale fleet. **Control desktop** and **SSH Fleet** stay
+visible there with a short note that those features need the persistent hub.
+
+#### Persistent tailnet hub (`contabo`)
+
+Run the hub on a Linux host that is already on the tailnet, such as `contabo`
+(`vmi3632978.tail343457.ts.net`, user `hermes`). That process can keep
+`WTP_REMOTE_DESKTOP=1`, read `computers.json`, and SSH to `macbook`, `contabo`,
+`wtpnews`, and `motog`.
+
+```sh
+# from a reviewed checkout on contabo
+sudo WTP_HUB_USER=hermes ./scripts/install_tailnet_hub.sh
+```
+
+The helper installs a venv under `/opt/wtp-operator`, copies
+`deploy/wtp-remote-hub.service`, and writes `/etc/wtp-remote-hub.env` from
+`deploy/wtp-remote-hub.env.example` when that file is missing. Custom
+`WTP_REMOTE_DATA_DIR` and `CUA_DATA` values are written into a newly created
+env file. The installer refuses to start the hub or enable Tailscale Serve
+until `WTP_REMOTE_SETUP_LOGIN` is set, so only the owner can claim the desk.
+Then:
+
+1. Put the live registry at `/var/lib/wtp-remote/cua/computers.json`
+   (see `deploy/computers.tailnet.example.json` for the Tailscale names,
+   the Windows user `matthew reardon`, and Termux port `8022`).
+2. Place the fleet private key at `/var/lib/wtp-remote/cua/id_ed25519`
+   (mode 600) and `known_hosts` beside it.
+3. Edit `/etc/wtp-remote-hub.env`:
+   - `WTP_REMOTE_DESKTOP=1`
+   - `WTP_REMOTE_TRUST_PROXY=1`
+   - `WTP_REMOTE_PUBLIC_ORIGIN` set to the exact `https://…ts.net` address
+   - `CUA_COMPUTERS_FILE` and `WTP_SSH_KEY`
+   - `WTP_REMOTE_SETUP_LOGIN` for the owner Tailscale login
+4. Re-run the installer, or `sudo systemctl restart wtp-remote-hub` after
+   Serve is already enabled, and open the serve URL to claim the desk.
+
+The signed-in web desk then lists **SSH Fleet**, can **Test** a host, and can
+**Open Terminal** to run commands. Hub routes: `GET /api/fleet`,
+`POST /api/fleet/test`, `POST /api/fleet/run`.
+
 ### Computer-use comparison
 
 Run the browser fixture with
@@ -529,6 +572,13 @@ wtp-operator fleet run "Mint Box" --approve -- uname -a
 ```
 
 `fleet run` asks `approval.py` for confirmation and writes `core/audit.py`. Pass `--approve` for a non-interactive confirmation. The existing `hermes-contabo` and `vast-production` SSH aliases stay the first path for those Atlas targets.
+
+The web desk reuses the same registry and multiplexed SSH transport. After you
+unlock the desk, **SSH Fleet** lists each computer (OS, host, user, port) and
+**SSH / Terminal** runs a command and shows stdout, stderr, exit code, and
+timing. Windows hosts wrap the command in PowerShell; Termux uses bash on port
+8022. When the hub is serverless or the registry / `ssh` binary is missing,
+`GET /api/fleet` returns `available: false` with a reason instead of a 500.
 
 Example request: `{"target":"windows","action":"news.draft.open","draft_id":42}`. The draft ID comes from WordPress. `launch_requested` means the operating system accepted the launch, which can still lead to a login screen. The runner exposes no purchase, publish, or render command. The live Atlas Desk tab still needs an authenticated integration that routes these actions to each device.
 

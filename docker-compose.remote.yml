@@ -36,6 +36,9 @@ services:
       WTP_CONTROL_TOKEN: ${WTP_CONTROL_TOKEN:-}
       WTP_CONTROL_DEVICES: ${WTP_CONTROL_DEVICES:-}
       WTP_REMOTE_SETUP_LOGIN: ${WTP_REMOTE_SETUP_LOGIN:?Set the private desk owner's Tailscale login}
+      # tailscale serve / another TLS proxy:
+      # WTP_REMOTE_TRUST_PROXY: "1"
+      # WTP_REMOTE_PUBLIC_ORIGIN: https://contabo.tail343457.ts.net
       # Set these after uncommenting the /cua mount above.
       # CUA_DATA: /cua
       # CUA_COMPUTERS_FILE: /cua/computers.json
